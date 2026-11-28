@@ -63,9 +63,14 @@ class MainApi:
             logger.exception("status failed")
             return _dump(fail("INTERNAL", f"读取状态失败：{exc}"))
 
-    def draw(self) -> dict[str, object]:
+    def draw(self, count: int = 1) -> dict[str, object]:
+        """count = 本次要抽几人（台数）；非法值或越界一律夹回合法区间。"""
         try:
-            return _dump(self._session.draw())
+            try:
+                wanted = int(count)
+            except (TypeError, ValueError):
+                wanted = 1
+            return _dump(self._session.draw_many(wanted))
         except Exception as exc:  # pragma: no cover
             logger.exception("draw failed")
             return _dump(fail("INTERNAL", f"抽签失败：{exc}"))

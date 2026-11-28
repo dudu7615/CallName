@@ -28,12 +28,25 @@ def test_main_flow_is_json_serialisable(db: Database) -> None:
 
     drawn = _assert_json(api.draw())
     assert drawn["ok"] is True
-    assert drawn["data"]["name"] in {"甲", "乙"}  # type: ignore[index]
-    assert len(drawn["data"]["decoys"]) in {0, 31}  # type: ignore[index]
+    slots = drawn["data"]["slots"]  # type: ignore[index]
+    assert isinstance(slots, list) and len(slots) == 1
+    assert slots[0]["name"] in {"甲", "乙"}
+    assert len(slots[0]["decoys"]) in {0, 31}
 
     reset = _assert_json(api.reset())
     assert reset["ok"] is True
     assert reset["data"]["remaining"] == 2  # type: ignore[index]
+
+
+def test_draw_count_is_clamped(seeded: Database) -> None:
+    api = MainApi(session=DrawSession(seeded, rng=random.Random(67)), db=seeded)
+    payload = _assert_json(api.draw(99))
+    assert payload["ok"] is True
+    assert len(payload["data"]["slots"]) == 9  # type: ignore[index]
+
+    api.reset()
+    payload = _assert_json(api.draw(0))
+    assert len(payload["data"]["slots"]) == 1  # type: ignore[index]
 
 
 def test_main_empty_roster_envelope(db: Database) -> None:

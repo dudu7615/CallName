@@ -48,13 +48,19 @@ class StatusResult(BaseModel):
     names: list[str] = Field(default_factory=list, description="启用者的名字，前端造假名用")
 
 
-class DrawResult(BaseModel):
-    """一次抽签的结果。"""
+class DrawSlot(BaseModel):
+    """一台滚轮要展示的结果。"""
 
     id: int = Field(description="被抽中者的 person.id")
     name: str = Field(description="被抽中者的名字")
     weight: int = Field(description="被抽中者的权重")
     decoys: list[str] = Field(default_factory=list, description="滚轮上方/下方的假名")
+
+
+class DrawBatchResult(BaseModel):
+    """一次抽签的结果，可同时抽多人（多台滚轮）。"""
+
+    slots: list[DrawSlot] = Field(description="本批结果，按台位从左到右排列")
     total: int = Field(description="名单总人数")
     remaining: int = Field(description="本次抽完后本轮还剩多少人")
     cycle: int = Field(description="本次抽签所属轮次")
