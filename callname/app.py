@@ -72,11 +72,26 @@ def _prepare_environment() -> None:
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
 
 
+def _wait_idle(window: webview.Window, *, timeout: float) -> None:
+    """轮询 __state().spinning，直到所有滚轮停稳或超时。
+
+    自动模式是多台错开停下（3.0s + 每台 300~600ms），固定 sleep 会随台数变多
+    而截断动画；手动模式则要看到用户真的停完。两种模式共用这一处等待。
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = window.evaluate_js("window.__state ? window.__state() : null")
+        if not isinstance(state, dict) or not state.get("spinning"):
+            return
+        time.sleep(0.1)
+
+
 def _start_auto(window: webview.Window, count: int) -> None:
     """--auto N：等页面加载完后用 evaluate_js 触发按钮，避免模拟鼠标。
 
-    两种模式共用一条路径：先「点开始」让转盘转起来，再「点停」。
-    自动模式下 clickStop 是空操作，转盘按 SPIN_MS 自己停。
+    两种模式共用一条路径：先「点开始」让转盘转起来，再反复「点停」。
+    自动模式下 clickStop 是空操作，转盘按 SPIN_MS 自己依次停；
+    手动模式下多台要逐台停，所以循环到 spinning 变 false 为止。
     """
 
     def run() -> None:
@@ -85,9 +100,15 @@ def _start_auto(window: webview.Window, count: int) -> None:
             logger.info("auto draw {}/{}", index + 1, count)
             window.evaluate_js("window.clickStart && window.clickStart()")
             time.sleep(0.7)   # 让手动停模式真的转起来再停
-            window.evaluate_js("window.clickStop && window.clickStop()")
-            # 自动模式 3.0s 自停；手动模式 0.7s 旋转 + 瞬时落格
-            time.sleep(3.1)
+            for _ in range(12):
+                state = window.evaluate_js("window.__state ? window.__state() : null")
+                if not isinstance(state, dict) or not state.get("spinning"):
+                    break
+                window.evaluate_js("window.clickStop && window.clickStop()")
+                time.sleep(0.12)
+            # 自动模式 3.0s 起自停、依次错开；最多 9 台约 8s，留一点余量
+            _wait_idle(window, timeout=12.0)
+            time.sleep(0.4)   # 等收尾的状态刷新与 HUD 落定
         state = window.evaluate_js("window.__state ? window.__state() : null")
         logger.info("auto final state: {}", state)
 
