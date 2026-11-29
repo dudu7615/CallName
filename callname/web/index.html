@@ -31,15 +31,19 @@
       </div>
     </header>
 
-    <section class="reel" aria-label="抽签滚轮">
-      <div class="clip" id="clip">
-        <div class="band"></div>
-        <div class="strip" id="strip"></div>
-        <div class="fade"></div>
-        <span class="reel-notch reel-notch-top" aria-hidden="true"></span>
-        <span class="reel-notch reel-notch-bottom" aria-hidden="true"></span>
+    <section class="reels" id="reels" aria-label="抽签滚轮"></section>
+
+    <template id="reel-template">
+      <div class="reel">
+        <div class="clip">
+          <div class="band"></div>
+          <div class="strip"></div>
+          <div class="fade"></div>
+          <span class="reel-notch reel-notch-top" aria-hidden="true"></span>
+          <span class="reel-notch reel-notch-bottom" aria-hidden="true"></span>
+        </div>
       </div>
-    </section>
+    </template>
 
     <footer class="controls">
       <button id="start" class="btn btn-primary" type="button">

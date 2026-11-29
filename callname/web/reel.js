@@ -62,11 +62,35 @@ export class Reel {
     // 返回的是目标值，不能用。
     /** @type {number} */
     this._probeRaf = 0;
+    /** @type {number} */
+    this._popTimer = 0;
     /** @type {boolean} */
     this._probing = false;
     this._probeStartY = 0;
     this._probeH = 0;
     this._probeIndex = 0;
+  }
+
+  /** 空台位：取消动画并清空内容，避免空位残留上一个名字。 */
+  clear() {
+    this._cancelLoop();
+    this.winnerEl = null;
+    this._pendingWinner = null;
+    this.strip.replaceChildren();
+    this.strip.style.transition = 'none';
+    this.strip.style.transform = 'translate3d(0, 0, 0)';
+    this.clip.classList.remove('is-kicking');
+  }
+
+  /** 重建前销毁：多台布局变化时每个实例都要停掉自己的 rAF / 探针 / 定时器。 */
+  dispose() {
+    this._cancelLoop();
+    window.clearTimeout(this._popTimer);
+    this.winnerEl = null;
+    this._pendingWinner = null;
+    this.strip.replaceChildren();
+    this._onTick = null;
+    this._onFinish = null;
   }
 
   /** 用名字数组构建条带，winIndex 位置是赢家（先不加高亮，由 reveal() 揭开）。 */
@@ -90,7 +114,8 @@ export class Reel {
     this.winnerEl.classList.add('win');
     if (!pop) return;
     this.winnerEl.classList.add('pop');
-    window.setTimeout(() => {
+    window.clearTimeout(this._popTimer);
+    this._popTimer = window.setTimeout(() => {
       if (this.winnerEl) this.winnerEl.classList.remove('pop');
     }, 740);
   }
@@ -253,6 +278,11 @@ export class Reel {
   stopInfinite() {
     if (!this._spinning) return;
     this._landNext();
+  }
+
+  /** 当前是否在持续旋转（手动停模式）。 */
+  isSpinning() {
+    return this._spinning;
   }
 
   /** @private 立刻停到下一格，把赢家名字写进那一格并点亮。 */

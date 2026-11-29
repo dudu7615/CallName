@@ -1,6 +1,7 @@
 /* 主窗口：电子看板。共用令牌与按钮在 style.css，这里只放抽签页布局与滚轮。 */
 
 :root {
+  /* 兜底值；实际尺寸由 reels.js 按窗口实测后写在 #reels 上 */
   --item: 112px;
   --reel-height: calc(var(--item) * 3.4);
 }
@@ -9,8 +10,19 @@
   height: 100%;
 }
 
+/* 宽窗口里 HUD / 按钮 / 提示与滚轮网格同宽（网格上限 1560px），
+   否则滚轮铺开后这几行会孤零零地缩在中间。限宽后 .controls 的 flex
+   不再自动居中，所以给它 justify-content:center。 */
+.stage > .hud,
+.stage > .controls,
+.stage > .toast {
+  width: min(100%, 1560px);
+}
+
 .stage {
   height: 100%;
+  /* 不要 width 上限：#reels 需要在宽窗口里铺满，才能排到 3 列 */
+  width: 100%;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   align-items: center;
@@ -21,7 +33,7 @@
 
 /* ---------- HUD ---------- */
 .hud {
-  width: min(760px, 92vw);
+  /* 宽度由 .stage 的统一上限控制 */
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -85,9 +97,32 @@
 }
 
 /* ---------- 滚轮 ---------- */
+/* 多台网格：列数/行数/格高都由 reels.js 测量后下发，这里只定义排布方式。
+   旋转变换只作用于每台的 .strip，所以格高必须与 --item 严格一致。 */
+.reels {
+  /* 宽度跟着 .stage 走：3 列布局需要比 HUD 更宽 */
+  width: 100%;
+  max-width: 1560px;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr));
+  gap: 16px;
+  align-content: center;
+  align-self: stretch;
+  /* 可收缩：否则 grid 的 1fr 行会被内容撑开，reels.js 量到的可用高度偏小 */
+  min-height: 0;
+}
+
 .reel {
-  width: min(760px, 92vw);
+  width: 100%;
+  min-width: 0;
   align-self: center;
+}
+
+/* 本批不够抽时的空位：保留格子但压暗，避免布局跳动 */
+.reel.is-empty .clip {
+  opacity: .28;
 }
 
 .clip {
@@ -136,7 +171,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 66px;
+  /* 字号跟着格高走，多台并排时名字不会撑出格宽 */
+  font-size: calc(var(--item) * .59);
   line-height: 1;
   letter-spacing: .02em;
   white-space: nowrap;
@@ -199,6 +235,7 @@
 .controls {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
 }
 
@@ -262,13 +299,8 @@
   min-height: 24px;
 }
 
-/* 窗口变矮时整体收缩，避免滚轮把底部提示挤出可视区 */
+/* 窗口变矮时收缩 HUD/按钮，滚轮尺寸由 reels.js 按实测可用高度计算 */
 @media (max-height: 680px) {
-  :root {
-    --item: 86px;
-    --reel-height: calc(var(--item) * 3);
-  }
-  .cell { font-size: 50px; }
   .stage { gap: 10px; padding: 14px 22px 10px; }
   .hud { padding-bottom: 10px; }
   .hud-value { font-size: 24px; }
