@@ -61,8 +61,24 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   否则 `commit()` 抛 `ValueError: Datetime values must have timezone information`。
 - **权重 = 优先级**（Plackett–Luce 无放回抽样）。不要改成频率加权——那会破坏
   「每人每轮恰好一次」。UI 文案必须写清这一点。
+- **多台布局在 `web/reels.js`**（`ReelBoard`）：台数不写死，按 `.reels` 实测可用宽高和
+  Canvas 实测的最长姓名宽度，在 1..3 列 × 1..3 行里挑「台数最多、每台 `--item >= 84`」
+  的组合，再把 `--cols/--rows/--item/--reel-height` 写到容器上。**`.reels` 不能加 `min(1180px, 94vw)`
+  这类宽度上限**，否则宽窗口永远排不到 3 列（实测 1910px 窗口只出到 4 台）。
+  姓名字宽只能用 Canvas 量：DOM 里 `.cell` 的 `font-size` 是 `calc(var(--item)*.59)`，
+  而布局阶段 `--item` 还没定，DOM 实测会进入循环依赖。
+  布局重建会 `dispose()` 所有旧 `Reel` 并重建 DOM，所以**旋转中绝不重建**：
+  resize / 字体就绪只置 `layoutDirty`，停稳后由 `_afterIdle()` 补一次。
+- **多台编排也在 `ReelBoard`**：自动模式 `spinAll()` 同帧起转、台位索引洗牌后
+  第 i 台 `duration = base + 累计 random(300..600)`；手动模式 `startAll()` 全部持续转、
+  `stopNext()` 每次按从左到右停一台，`main.js` 用 `state.pendingStops` 同步按钮上的
+  「停 (剩 N)」。所有台共用同一组音效回调，`finish` 的 250ms 节流会让停得极近时少响。
+- **批量抽签不变量**（`draw.py` 的 `draw_many`）：同一批结果按**姓名**去重（库里允许同名，
+  但一屏并排出现两个同名像抽重了），本批中奖者从所有台的假名池里排除（否则另一台转动中
+  会闪出本批结果）。余量不够时少抽、不跨轮；`_pick_many` 每步 `remove` 以保持权重=优先级。
 - **手动停模式**（`draw_mode=manual`，存 `meta`）：主按钮第一下抽签并启动 rAF
-  匀速循环，第二下**瞬时落格**——不播补间动画、不 await，变量是 `spinning`。
+  匀速循环，之后**每点一次停一台**（`board.stopNext()`，从左到右），全部停完才收尾。
+  落格是**瞬时**的——不播补间动画、不 await，变量是 `spinning`。
   条带是假名池循环填充 `MANUAL_PATTERN * MANUAL_REPEATS` 格，赢家名字**不在条带里**，
   只在点停时写进落点格（否则转动中会泄露结果）。落点 = 严格大于当前偏移的
   最小居中位置，最多前进 1 格，所以「点停→出结果」在同一帧完成。
