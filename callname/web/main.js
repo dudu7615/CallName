@@ -3,7 +3,7 @@
  *
  * 与 Python 的契约见 callname/schemas.py：
  *   status() -> ApiResponse<StatusResult>
- *   draw()   -> ApiResponse<DrawResult>
+ *   draw(count) -> ApiResponse<DrawBatchResult>
  *   reset()  -> ApiResponse<StatusResult>
  *   open_manage() -> ApiResponse<LaunchResult>
  *   get_settings() -> ApiResponse<SettingsResult>
@@ -11,7 +11,7 @@
  *   set_sound_enabled(enabled) -> ApiResponse<SettingsResult>
  */
 
-import { Reel } from './reel.js';
+import { ReelBoard } from './reels.js';
 import { Sfx } from './sfx.js';
 
 const SPIN_MS = 3000;
@@ -20,7 +20,8 @@ const IDLE_DECOY_POOL = ['点名', '准备开始', '点击开始'];
 
 /**
  * @typedef {{ status: any, busy: boolean, rosterVersion: number, idle: boolean,
- *             manual: boolean, spinning: boolean, starting: boolean }} State
+ *             manual: boolean, spinning: boolean, starting: boolean,
+ *             pendingStops: number }} State
  */
 
 /** @type {State} */
@@ -32,6 +33,9 @@ const state = {
   manual: false,
   spinning: false,
   starting: false,
+  pendingStops: 0,
+  /** @type {string[]} 最近一批结果，布局重建后按原位摆回 */
+  lastWinners: [],
 };
 
 const sfx = new Sfx();
@@ -43,14 +47,16 @@ let finishTotal = 0;
 let tickPlayed = 0;
 let finishPlayed = 0;
 
-const reel = new Reel(
-  /** @type {HTMLElement} */ (document.getElementById('clip')),
-  /** @type {HTMLElement} */ (document.getElementById('strip')),
+const board = new ReelBoard(
+  /** @type {HTMLElement} */ (document.getElementById('reels')),
+  /** @type {HTMLTemplateElement} */ (document.getElementById('reel-template')),
   {
     onTick: () => { tickTotal += 1; if (sfx.tick()) tickPlayed += 1; },
     onFinish: () => { finishTotal += 1; if (sfx.finish()) finishPlayed += 1; },
   },
 );
+// 布局重建后：有上一批结果就按原位摆回，否则画待机
+board.onRebuilt(() => { paintResults(); });
 
 const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('start'));
 const startLabel = /** @type {HTMLElement} */ (document.getElementById('start-label'));
@@ -108,7 +114,14 @@ function syncButton() {
   // 名单被管理窗口清空时也要能停住转盘。
   const empty = state.status ? state.status.active === 0 : false;
   const stopLabel = state.manual && (state.spinning || state.starting);
-  startLabel.textContent = stopLabel ? '停' : state.manual ? '开始' : '开始点名';
+  let label = state.manual ? '开始' : '开始点名';
+  if (stopLabel) {
+    // 多台时点一次只停一台，按钮上直接显示还剩几台
+    label = state.spinning && state.pendingStops > 0
+      ? `停 (剩 ${state.pendingStops})`
+      : '停';
+  }
+  startLabel.textContent = label;
   startBtn.classList.toggle('is-stop', stopLabel);
   // starting 期间按钮短暂禁用：draw() 还没回来，此时点「停」没有可停的动画
   startBtn.disabled = state.busy || state.starting
@@ -148,6 +161,8 @@ function renderStatus(status) {
   hudFill.style.width = `${Math.round(ratio * 100)}%`;
   hudTrack.setAttribute('aria-valuemax', String(status.active));
   hudTrack.setAttribute('aria-valuenow', String(status.drawn));
+  // 台数跟着启用人数走：名单 2 人就摆 2 台，空台位不再占地方
+  board.setNames(status.names);
   syncButton();
   if (status.active === 0) {
     showToast('名单为空，点击右侧齿轮添加名字', 4000);
@@ -161,37 +176,55 @@ function idlePool() {
 }
 
 function paintIdle() {
-  const pool = idlePool();
-  reel.kick(pool, { id: 0, name: pool[0], weight: 1 });
+  state.lastWinners = [];
+  board.paintIdle(idlePool());
   state.idle = true;
+}
+
+/** 重建台位后把上一批结果按原位摆回去（窗口缩放时不要凭空抹掉结果）。 */
+function paintResults() {
+  const names = state.lastWinners;
+  if (!names.length) {
+    paintIdle();
+    return;
+  }
+  board.paintResults(names, idlePool());
+  state.idle = false;
 }
 
 async function refreshStatus({ force = false, keepResult = false } = {}) {
   if (state.busy) return;
   const status = await unwrap(window.pywebview.api.status());
+  const first = state.rosterVersion === -1;
+  const changed = status.roster_version !== state.rosterVersion;
   renderStatus(status);
-  if (status.roster_version !== state.rosterVersion || force) {
-    const changed = state.rosterVersion !== -1;
-    state.rosterVersion = status.roster_version;
-    // 旋转中绝不能重画条带：paintIdle 会换内容并打断 rAF。
-    // keepResult 用于「刚抽出结果」的刷新，别把刚点亮的赢家抹回待机画面。
-    if (!keepResult && !state.spinning && !state.starting
-        && (state.idle || changed)) {
-      paintIdle();
-    }
+  if (changed || force) state.rosterVersion = status.roster_version;
+
+  // 旋转中绝不能重排/重画：重建会打断 rAF，paintIdle 会抹掉正在转的内容。
+  if (state.spinning || state.starting) {
+    if (changed) board.layoutDirty = true;
+    return;
+  }
+  const rebuilt = board.relayout(changed && !first);
+  if (rebuilt) {
+    if (!keepResult) paintIdle();
+  } else if (!keepResult && (first || changed)) {
+    paintIdle();
   }
 }
 
-/** 自动停模式：点一次 → 抽签 + 定长动画。 */
+/** 自动停模式：点一次 → 一次抽满布局台数（不跨轮），所有台同时起转、依次停。 */
 async function doDraw() {
   if (state.busy) return;
   state.busy = true;
   syncButton();
   let settled = false;
   try {
-    const result = await unwrap(window.pywebview.api.draw());
+    const count = board.layout.slots;
+    const result = await unwrap(window.pywebview.api.draw(count));
     state.idle = false;
-    await reel.spin(result.decoys, { id: result.id, name: result.name, weight: result.weight }, SPIN_MS);
+    state.lastWinners = result.slots.map((slot) => slot.name);
+    await board.spinAll(result.slots, { base: SPIN_MS });
     settled = true;
     if (result.auto_reset) {
       showToast(`本轮已抽完，已自动进入第 ${result.cycle} 轮`);
@@ -214,23 +247,24 @@ async function doDraw() {
   }
 }
 
-/** 手动停模式第一步：抽签（先落库）并开始持续旋转。 */
+/** 手动停模式第一步：抽签（先落库）并让所有台持续旋转。 */
 async function startManual() {
   if (state.starting || state.spinning) return;
   state.starting = true;   // 同步置位，防双击；busy 保持 false，轮询继续
   pendingAutoReset = null;
   syncButton();
   try {
-    const result = await unwrap(window.pywebview.api.draw());
+    const count = board.layout.slots;
+    const result = await unwrap(window.pywebview.api.draw(count));
     state.idle = false;
+    state.lastWinners = result.slots.map((slot) => slot.name);
     if (result.auto_reset) pendingAutoReset = result.cycle;
-    const animated = reel.startInfinite(
-      result.decoys,
-      { id: result.id, name: result.name, weight: result.weight },
-    );
-    if (!animated) {
-      // prefers-reduced-motion：直接停稳，按自动模式收尾
+    const started = board.startAll(result.slots);
+    if (started === 0) {
+      // prefers-reduced-motion / 没有可转的台：直接收尾
       state.starting = false;
+      state.pendingStops = 0;
+      state.idle = result.slots.length === 0;
       showPendingAutoReset();
       syncButton();
       await refreshStatus({ force: true, keepResult: true });
@@ -238,11 +272,13 @@ async function startManual() {
     }
     state.starting = false;
     state.spinning = true;
+    state.pendingStops = started;
     syncButton();
     await refreshStatus({ force: true, keepResult: true }).catch(() => {});   // 立刻刷新 HUD
   } catch (error) {
     state.starting = false;
     state.spinning = false;
+    state.pendingStops = 0;
     pendingAutoReset = null;
     syncButton();
     if (error instanceof ApiFailure && error.code === 'EMPTY_ROSTER') {
@@ -254,13 +290,14 @@ async function startManual() {
   }
 }
 
-/** 手动停模式第二步：立即落到下一格并点亮结果（无补间动画）。 */
+/** 手动停模式第二步：点一次停下一台（从左到右），全部停完才算结束。 */
 async function stopManual() {
   if (!state.spinning || state.starting) return;
-  // 同步落位：reel.stopInfinite 内部取消 rAF 并一次性摆好，不 await 任何动画
-  reel.stopInfinite();
-  state.spinning = false;
-  showPendingAutoReset();
+  // 同步落位：stopInfinite 内部取消 rAF 并一次性摆好，不 await 任何动画
+  const left = board.stopNext();
+  state.pendingStops = left;
+  state.spinning = left > 0;
+  if (!state.spinning) showPendingAutoReset();
   syncButton();
   await refreshStatus({ force: true, keepResult: true }).catch(() => {});
 }
@@ -297,6 +334,7 @@ async function doReset() {
     const status = await unwrap(window.pywebview.api.reset());
     state.busy = false;
     state.idle = true;
+    state.pendingStops = 0;
     renderStatus(status);
     state.rosterVersion = status.roster_version;
     paintIdle();
@@ -376,13 +414,25 @@ async function boot() {
     applyMode(false);
     showToast(`读取设置失败：${error instanceof Error ? error.message : String(error)}`, 4000, true);
   }
+  // 字体加载完成后字宽实测才准，再排一次版
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      if (state.spinning || state.starting) {
+        board.layoutDirty = true;
+        return;
+      }
+      if (board.relayout()) paintResults();
+    }).catch(() => {});
+  }
+  board.attach();
 }
 
 // --auto 自测钩子（main.py --auto N 通过 evaluate_js 调用）
 window.clickStart = () => { void doPrimary(); };
 window.clickStop = () => {
   if (state.manual && state.spinning) void stopManual();
-};window.__state = () => ({
+};
+window.__state = () => ({
   busy: state.busy,
   idle: state.idle,
   manual: state.manual,
@@ -398,6 +448,18 @@ window.clickStop = () => {
   cycle: state.status ? state.status.cycle : null,
   remaining: state.status ? state.status.remaining : null,
   active: state.status ? state.status.active : null,
+  // 多台布局与本次结果，--auto 验收用
+  slots: board.layout.slots,
+  spinning_count: board.spinningCount(),
+  pending_stops: state.pendingStops,
+  layout: {
+    cols: board.layout.cols,
+    rows: board.layout.rows,
+    item: board.layout.item,
+  },
+  winners: board.winners(),
+  lanes: board.reels.length,
+  layout_dirty: board.layoutDirty,
 });
 
 window.addEventListener('pywebviewready', () => { void boot(); });
