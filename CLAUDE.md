@@ -73,6 +73,14 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   第 i 台 `duration = base + 累计 random(300..600)`；手动模式 `startAll()` 全部持续转、
   `stopNext()` 每次按从左到右停一台，`main.js` 用 `state.pendingStops` 同步按钮上的
   「停 (剩 N)」。所有台共用同一组音效回调，`finish` 的 250ms 节流会让停得极近时少响。
+- **台数上限**（`meta.draw_slots`，0 = 自动）：`board.userSlots` 为固定台数，
+  `relayout()` 里 `lanes = min(capacity, userSlots || 9, 名单人数)`，`capacity` 是
+  当前窗口能放下的台数（自动模式的默认值）。固定台数时按该台数所需行列单独算
+  `item`（`biggest(0, pick)`），否则 3 台会沿用 3×2 的行列把字号算小。
+  网格列数固定 `min(3, lanes)`，行数 `ceil(lanes/cols)`——**不能沿用最大布局的行列**，
+  否则「2×2 只摆 3 台」恢复成 6 台时会退化成一行 6 列。
+  旋转中改动只置 `layoutDirty`，`_afterIdle()` 用 `relayout(true)` 强制重建；
+  `onRebuilt` 里要 `syncButton()`，否则台数读数停在旧值。
 - **批量抽签不变量**（`draw.py` 的 `draw_many`）：同一批结果按**姓名**去重（库里允许同名，
   但一屏并排出现两个同名像抽重了），本批中奖者从所有台的假名池里排除（否则另一台转动中
   会闪出本批结果）。余量不够时少抽、不跨轮；`_pick_many` 每步 `remove` 以保持权重=优先级。
