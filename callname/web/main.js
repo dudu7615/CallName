@@ -152,19 +152,19 @@ function syncSlotStepper() {
   const fixed = state.drawSlots;
   slotsValue.textContent = fixed === 0 ? '自动' : String(fixed);
   slotsValue.classList.toggle('is-auto', fixed === 0);
-  // 自动 = 已经按窗口排满：「−」落到当前台数再少一台，「+」无意义。
-  // 固定到窗口上限后「+」回到自动，这样不用缩放窗口也能切换回自动。
+  // 自动 = 已经排满上限：「−」落到当前台数再少一台，「+」无意义。
+  // 固定到上限后「+」回到自动，这样不用改窗口也能切回自动。
   slotsMinus.disabled = state.busy
     || (fixed === 0 ? board.layout.slots <= 1 : fixed <= 1);
   slotsPlus.disabled = state.busy || fixed === 0;
   slotsValue.title = fixed === 0
-    ? `按窗口自动排布（当前能放下 ${max} 台）`
+    ? `自动：按窗口排最多 ${max} 台`
     : fixed >= max
       ? `固定 ${fixed} 台；再点 + 可回到自动`
       : `固定 ${fixed} 台`;
 }
 
-/** 当前窗口能放下的台数上限，只用来禁用「+」。 */
+/** 台数上限：9 台与启用人数取小（窗口大小不再影响台数）。 */
 function maxSlotCount() {
   return Math.max(1, Math.min(9, board.capacity));
 }
@@ -445,13 +445,13 @@ function applyPendingLayout() {
   paintResults();
 }
 
-/** 步进器读数对应的下一个值；自动 = 当前窗口的上限，只能往下减。 */
+/** 步进器读数对应的下一个值；自动 = 上限（9 或名单人数）。 */
 function nextSlotValue(delta) {
   if (state.drawSlots === 0) {
-    // 自动已是按窗口排满，「−」落到当前实际台数再少一台
+    // 自动已是排满，「−」落到当前实际台数再少一台
     return delta > 0 ? 0 : Math.max(1, board.layout.slots - 1);
   }
-  // 固定到窗口上限后再「+」= 放开上限，回到自动
+  // 固定到上限后再「+」= 放开上限，回到自动
   if (delta > 0 && state.drawSlots >= maxSlotCount()) return 0;
   return state.drawSlots + delta;
 }

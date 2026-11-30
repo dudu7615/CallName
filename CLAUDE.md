@@ -61,12 +61,13 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   否则 `commit()` 抛 `ValueError: Datetime values must have timezone information`。
 - **权重 = 优先级**（Plackett–Luce 无放回抽样）。不要改成频率加权——那会破坏
   「每人每轮恰好一次」。UI 文案必须写清这一点。
-- **多台布局在 `web/reels.js`**（`ReelBoard`）：台数不写死，按 `.reels` 实测可用宽高和
-  Canvas 实测的最长姓名宽度，在 1..3 列 × 1..3 行里挑「台数最多、每台 `--item >= 84`」
-  的组合，再把 `--cols/--rows/--item/--reel-height` 写到容器上。**`.reels` 不能加 `min(1180px, 94vw)`
+- **多台布局在 `web/reels.js`**（`ReelBoard`）：最多 3×3 = 9 台，**台数不随窗口缩小**，
+  按容器实测宽高和 Canvas 实测的最长姓名宽度算单台尺寸，窗口小就整体等比缩小。
+  所有尺寸通过 `--cols/--rows/--item/--reel-height` 下发。**`.reels` 不能加 `min(1180px, 94vw)`
   这类宽度上限**，否则宽窗口永远排不到 3 列（实测 1910px 窗口只出到 4 台）。
   姓名字宽只能用 Canvas 量：DOM 里 `.cell` 的 `font-size` 是 `calc(var(--item)*.59)`，
   而布局阶段 `--item` 还没定，DOM 实测会进入循环依赖。
+  `ITEM_FLOOR = 8` 不是「最小可用尺寸」，只是防宽高为 0 时字号退化；正常窗口远大于它。
   布局重建会 `dispose()` 所有旧 `Reel` 并重建 DOM，所以**旋转中绝不重建**：
   resize / 字体就绪只置 `layoutDirty`，停稳后由 `_afterIdle()` 补一次。
 - **多台编排也在 `ReelBoard`**：自动模式 `spinAll()` 同帧起转、台位索引洗牌后
@@ -74,9 +75,8 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   `stopNext()` 每次按从左到右停一台，`main.js` 用 `state.pendingStops` 同步按钮上的
   「停 (剩 N)」。所有台共用同一组音效回调，`finish` 的 250ms 节流会让停得极近时少响。
 - **台数上限**（`meta.draw_slots`，0 = 自动）：`board.userSlots` 为固定台数，
-  `relayout()` 里 `lanes = min(capacity, userSlots || 9, 名单人数)`，`capacity` 是
-  当前窗口能放下的台数（自动模式的默认值）。固定台数时按该台数所需行列单独算
-  `item`（`biggest(0, pick)`），否则 3 台会沿用 3×2 的行列把字号算小。
+  `lanes = min(9, userSlots || 9, 名单人数)`——窗口大小不参与，只有名单人数会压台数。
+  固定台数时按该台数所需行列单独算 `item`（`biggest(pick)`）。
   网格列数固定 `min(3, lanes)`，行数 `ceil(lanes/cols)`——**不能沿用最大布局的行列**，
   否则「2×2 只摆 3 台」恢复成 6 台时会退化成一行 6 列。
   旋转中改动只置 `layoutDirty`，`_afterIdle()` 用 `relayout(true)` 强制重建；

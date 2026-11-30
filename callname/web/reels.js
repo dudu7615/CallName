@@ -1,9 +1,10 @@
 /**
  * 多台滚轮的布局与编排。
  *
- * 台数不写死：按容器可用宽高和最长姓名实测宽度，在 1..3 列 × 1..3 行里挑
- * 能放下最多台、且每台仍然看得清的组合。所有尺寸通过 CSS 变量下发
- * （--cols / --rows / --item / --reel-height），滚轮内部仍然实测几何。
+ * 台数不写死：最多 3×3 = 9 台，按容器可用宽高和最长姓名实测宽度算每台尺寸。
+ * **不设最小尺寸**：窗口再小也是同样的台数，整体等比缩小（名字始终能放进格宽）。
+ * 所有尺寸通过 CSS 变量下发（--cols / --rows / --item / --reel-height），
+ * 滚轮内部仍然实测几何。
  *
  * 单台动画仍在 reel.js；这里只负责「什么时候让哪一台开始/停下」。
  */
@@ -14,7 +15,6 @@ const MAX_SLOTS = 9;
 const MAX_COLS = 3;
 const MAX_ROWS = 3;
 const LANE_GAP = 16;
-const MIN_ITEM = 84;        // 再小名字就挤成一团了；宁可少放几台
 const ITEM_RATIO = 3.4;     // 视口高 = 3.4 格（与 --reel-height 一致）
 const TEXT_PAD = 1.12;      // 名字两侧留一点余量
 const DEFAULT_TEXT_RATIO = 4.0;
@@ -22,6 +22,8 @@ const DEFAULT_TEXT_RATIO = 4.0;
 // 必须乘上：不放宽的话 3 个中文字的姓名会把所需宽度高估到约两倍，
 // 1280×760 只能排 2 列，而按实际字号能排 3 列。
 const TEXT_SIZE = 0.59;
+// 只防「宽高为 0 / 极端尺寸」时字号退化成 0；正常窗口远大于它。
+const ITEM_FLOOR = 8;
 
 /** @typedef {{ id: number, name: string, weight: number, decoys: string[] }} Slot */
 /** @typedef {{ cols: number, rows: number, item: number, slots: number }} Layout */
@@ -114,7 +116,7 @@ export class ReelBoard {
       style.getPropertyValue('--font-mono') || 'monospace',
     );
 
-    const biggest = (minItem, pick) => {
+    const biggest = (pick) => {
       let best = /** @type {Layout | null} */ (null);
       for (let rows = 1; rows <= MAX_ROWS; rows += 1) {
         for (let cols = 1; cols <= MAX_COLS; cols += 1) {
@@ -123,7 +125,6 @@ export class ReelBoard {
           const cellH = (height - LANE_GAP * (rows - 1)) / rows;
           if (cellW <= 0 || cellH <= 0) continue;
           const item = Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD));
-          if (item < minItem) continue;
           const slots = cols * rows;
           if (
             !best
@@ -137,26 +138,24 @@ export class ReelBoard {
       return best;
     };
 
-    // 默认要求每台 item >= 84；固定台数时装不下就退一步，
-    // 用更小的 item 也要把用户要的台数摆出来（由调用方保证 slots 可行）。
-    let best = biggest(MIN_ITEM, 0);
+    // 挑台数最多的组合：**不设最小尺寸**，窗口再小也是 9 台、整体等比缩小。
+    let best = biggest();
     // 固定台数时按实际需要的行列单独算 item：只要 3 台却沿用 3×2 的格高
     // 会让数字偏小，反过来 6 台用 3×1 的格子则根本放不下。
     if (this.userSlots) {
       const cols = Math.min(MAX_COLS, this.userSlots);
       const rows = Math.ceil(this.userSlots / cols);
-      const fitted = biggest(0, (c, r) => c === cols && r === rows);
+      const fitted = biggest((c, r) => c === cols && r === rows);
       if (fitted) best = fitted;
     }
-    if (!best) best = biggest(0, 0);
-    // 窗口小到连一台都放不下时，保底给一台，宁可名字略挤也不空白
-    if (!best) best = { cols: 1, rows: 1, item: MIN_ITEM, slots: 1 };
+    // 极端尺寸下连一台都算不出来时，给一个能用的最小值，不白屏
+    if (!best) best = { cols: 1, rows: 1, item: ITEM_FLOOR, slots: 1 };
 
-    // 台数上限：窗口装得下多少（自动模式就是按窗口最多排）、用户设定、
-    // 启用人数三者取小，至少 1 台。空名单按上限摆：去掉最后几个名字时
-    // 布局不能跟着一跳一跳地缩。
+    // 台数上限：自动模式 = 9 台（不论窗口大小，等比缩小）；
+    // 固定模式 = 用户设定。两者都不超过启用人数，至少 1 台。
+    // 空名单按上限摆：去掉最后几个名字时布局不能跟着一跳一跳地缩。
     const rosterCap = this.names.length || MAX_SLOTS;
-    this.capacity = Math.min(MAX_SLOTS, best.slots, Math.max(1, rosterCap));
+    this.capacity = Math.min(MAX_SLOTS, Math.max(1, rosterCap));
     const wanted = this.userSlots || MAX_SLOTS;
     const lanes = Math.min(this.capacity, wanted);
     // 实际网格要装下 lanes：最多 3 列，行数按需补。
@@ -164,16 +163,35 @@ export class ReelBoard {
     // 2×2 放不下，必须补成 3×2，而不是退化成一行 6 列。
     const cols = Math.min(MAX_COLS, lanes);
     const rows = Math.ceil(lanes / cols);
+    // 台数变多后行列变大，best 是按「最多台」算的，所以尺寸仍适用；
+    // 但 lanes 比 best.slots 少时（用户固定台数），item 已按该行列单独算过。
+    const item = this._fitItem(best, cols, rows, width, height, ratio);
     const same = !force
       && cols === this.layout.cols
       && rows === this.layout.rows
-      && best.item === this.layout.item
+      && item === this.layout.item
       && lanes === this.reels.length;
-    this.layout = { cols, rows, item: best.item, slots: lanes };
+    this.layout = { cols, rows, item, slots: lanes };
     if (same) return false;
 
     this._rebuild(lanes);
     return true;
+  }
+
+  /**
+   * @private 给定行列算单台尺寸；窗口小就让 item 小，不减少台数。
+   * 名字放得进格宽是硬约束（否则会被 .clip 裁掉），高度不够时宁可让
+   * 高亮带比 item 矮——reel.js 的 _restY 全部实测，不会因此错位。
+   */
+  _fitItem(best, cols, rows, width, height, ratio) {
+    // 行列与 best 一致时直接用算好的值，省一次测量
+    if (best.cols === cols && best.rows === rows) return best.item;
+    const cellW = (width - LANE_GAP * (cols - 1)) / cols;
+    const cellH = (height - LANE_GAP * (rows - 1)) / rows;
+    if (cellW <= 0 || cellH <= 0) return Math.max(ITEM_FLOOR, best.item);
+    return Math.floor(
+      Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD)),
+    );
   }
 
   /** 按布局重建台位；旧实例一律 dispose，避免残留 rAF / 探针。 */
