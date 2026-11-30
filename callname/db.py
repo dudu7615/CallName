@@ -38,6 +38,10 @@ META_CYCLE = "cycle"
 META_ADMIN_PASSWORD = "admin_password"
 META_DRAW_MODE = "draw_mode"
 META_SOUND_ENABLED = "sound_enabled"
+META_DRAW_SLOTS = "draw_slots"
+
+#: 台数上限与自动布局一致；0 表示「按窗口自动」。
+MAX_DRAW_SLOTS = 9
 
 
 class DbError(Exception):
@@ -240,6 +244,22 @@ class Database:
 
     def set_sound_enabled(self, enabled: bool) -> None:
         self.set_meta(META_SOUND_ENABLED, "1" if enabled else "0")
+
+    def get_draw_slots(self) -> int:
+        """台数上限：0 = 按窗口自动；脏值/越界一律夹回合法区间，不打断启动。"""
+        raw = self.get_meta(META_DRAW_SLOTS, "0")
+        try:
+            value = int(raw)
+        except ValueError:
+            logger.warning("invalid draw_slots in meta: {!r}, fallback to auto", raw)
+            return 0
+        if value <= 0:
+            return 0
+        return min(value, MAX_DRAW_SLOTS)
+
+    def set_draw_slots(self, slots: int) -> None:
+        value = max(0, min(int(slots), MAX_DRAW_SLOTS))
+        self.set_meta(META_DRAW_SLOTS, str(value))
 
     def get_cycle(self) -> int:
         return int(self.get_meta(META_CYCLE, "1"))

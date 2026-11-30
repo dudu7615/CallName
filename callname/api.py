@@ -109,11 +109,25 @@ class MainApi:
             return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
         return _dump(ok(self._settings()))
 
+    def set_draw_slots(self, slots: int) -> dict[str, object]:
+        """slots = 台数上限，0 表示按窗口自动；越界在 db 层夹到 0~9。"""
+        try:
+            try:
+                wanted = int(slots)
+            except (TypeError, ValueError):
+                return _dump(fail("BAD_SLOTS", "台数必须是 0~9 的整数"))
+            self._db.set_draw_slots(wanted)
+        except Exception as exc:  # pragma: no cover
+            logger.exception("set_draw_slots failed")
+            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
+        return _dump(ok(self._settings()))
+
     def _settings(self) -> SettingsResult:
         """两个 setter 都回完整快照，前端不用再猜另一个字段的值。"""
         return SettingsResult(
             draw_mode=self._db.get_draw_mode(),
             sound_enabled=self._db.get_sound_enabled(),
+            draw_slots=self._db.get_draw_slots(),
         )
 
     def open_manage(self) -> dict[str, object]:

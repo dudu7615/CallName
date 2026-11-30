@@ -80,6 +80,10 @@ class SettingsResult(BaseModel):
 
     draw_mode: DrawMode = Field(description="auto = 点一次自动停；manual = 点开始持续转、点停才停")
     sound_enabled: bool = Field(default=True, description="转盘音效开关，存在 meta 表")
+    draw_slots: int = Field(
+        default=0,
+        description="台数上限：0 = 自动（按窗口最多 9 台），1~9 = 固定台数",
+    )
 
 
 class PersonItem(BaseModel):

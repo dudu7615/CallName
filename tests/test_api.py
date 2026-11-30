@@ -61,14 +61,20 @@ def test_main_settings_roundtrip(db: Database) -> None:
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "auto",
         "sound_enabled": True,
+        "draw_slots": 0,
     }
 
     saved = _assert_json(api.set_draw_mode("manual"))
     assert saved["ok"] is True
-    assert saved["data"] == {"draw_mode": "manual", "sound_enabled": True}
+    assert saved["data"] == {
+        "draw_mode": "manual",
+        "sound_enabled": True,
+        "draw_slots": 0,
+    }
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "manual",
         "sound_enabled": True,
+        "draw_slots": 0,
     }
 
     bad = _assert_json(api.set_draw_mode("sometimes"))
@@ -77,6 +83,7 @@ def test_main_settings_roundtrip(db: Database) -> None:
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "manual",
         "sound_enabled": True,
+        "draw_slots": 0,
     }
 
 
@@ -86,14 +93,20 @@ def test_main_sound_toggle_roundtrip(db: Database) -> None:
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "auto",
         "sound_enabled": True,
+        "draw_slots": 0,
     }
 
     muted = _assert_json(api.set_sound_enabled(False))
     assert muted["ok"] is True
-    assert muted["data"] == {"draw_mode": "auto", "sound_enabled": False}
+    assert muted["data"] == {
+        "draw_mode": "auto",
+        "sound_enabled": False,
+        "draw_slots": 0,
+    }
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "auto",
         "sound_enabled": False,
+        "draw_slots": 0,
     }
 
     # 切模式不能把静音状态带回去
@@ -101,10 +114,50 @@ def test_main_sound_toggle_roundtrip(db: Database) -> None:
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "manual",
         "sound_enabled": False,
+        "draw_slots": 0,
     }
 
     unmuted = _assert_json(api.set_sound_enabled(True))
-    assert unmuted["data"] == {"draw_mode": "manual", "sound_enabled": True}
+    assert unmuted["data"] == {
+        "draw_mode": "manual",
+        "sound_enabled": True,
+        "draw_slots": 0,
+    }
+
+
+def test_draw_slots_setting_roundtrip(db: Database) -> None:
+    """台数上限：0 = 自动，1~9 固定；越界夹回，脏值不打断。"""
+    api = MainApi(session=DrawSession(db), db=db)
+
+    saved = _assert_json(api.set_draw_slots(4))
+    assert saved["ok"] is True
+    assert saved["data"]["draw_slots"] == 4  # type: ignore[index]
+    assert _assert_json(api.get_settings())["data"]["draw_slots"] == 4  # type: ignore[index]
+
+    # 越界夹回 0~9
+    assert _assert_json(api.set_draw_slots(99))["data"]["draw_slots"] == 9  # type: ignore[index]
+    assert _assert_json(api.set_draw_slots(-3))["data"]["draw_slots"] == 0  # type: ignore[index]
+
+    # 桥上传来的非整数是用户可见的输入错误，不能落库
+    _assert_json(api.set_draw_slots(3))
+    bad = _assert_json(api.set_draw_slots("abc"))  # type: ignore[arg-type]
+    assert bad["ok"] is False
+    assert bad["error"]["code"] == "BAD_SLOTS"  # type: ignore[index]
+    assert _assert_json(api.get_settings())["data"]["draw_slots"] == 3  # type: ignore[index]
+
+    # 设台数不能动其它设置
+    _assert_json(api.set_draw_mode("manual"))
+    _assert_json(api.set_sound_enabled(False))
+    snapshot = _assert_json(api.get_settings())["data"]
+    assert snapshot == {
+        "draw_mode": "manual",
+        "sound_enabled": False,
+        "draw_slots": 3,
+    }
+
+    # 手改库塞进脏值：回落到自动而不是崩在启动
+    db.set_meta("draw_slots", "oops")
+    assert _assert_json(api.get_settings())["data"]["draw_slots"] == 0  # type: ignore[index]
 
 
 def test_manage_crud_envelopes(manage_api: ManageApi) -> None:
