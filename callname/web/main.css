@@ -239,6 +239,48 @@
   gap: 12px;
 }
 
+/* 台数步进器：圆形 −/+ 夹住读数，0 时显示「自动」。 */
+.slot-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  border-radius: var(--pill);
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, .02);
+  padding: 0 4px;
+}
+.stepper-btn {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 19px;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: color .16s ease, background-color .16s ease;
+}
+.stepper-btn:hover:not(:disabled) {
+  color: var(--gold);
+  background: var(--gold-soft);
+}
+.stepper-btn:disabled { opacity: .3; cursor: not-allowed; }
+.stepper-btn:focus-visible { outline: 2px solid var(--gold-line); outline-offset: 1px; }
+.stepper-value {
+  min-width: 52px;
+  text-align: center;
+  font-size: 15px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -308,6 +350,9 @@
   .btn-primary, .btn-ghost { font-size: 16px; padding: 10px 20px; }
   .btn-primary { padding: 10px 20px 10px 24px; gap: 10px; }
   .btn-icon { width: 44px; height: 44px; }
+  .slot-stepper { height: 40px; }
+  .stepper-btn { width: 28px; height: 28px; font-size: 17px; }
+  .stepper-value { min-width: 46px; font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

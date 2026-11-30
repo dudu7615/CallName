@@ -54,6 +54,13 @@
               title="手动停：点「开始」持续旋转，再点「停」才停">手动停</button>
       <button id="reset" class="btn btn-ghost" type="button"
               title="重新开始一轮（不清空累计次数）">重置列表</button>
+      <div class="slot-stepper" role="group" aria-label="滚轮台数">
+        <button id="slots-minus" class="stepper-btn" type="button"
+                title="减少一台" aria-label="减少一台">−</button>
+        <span id="slots-value" class="stepper-value" title="滚轮台数">自动</span>
+        <button id="slots-plus" class="stepper-btn" type="button"
+                title="增加一台" aria-label="增加一台">+</button>
+      </div>
       <button id="sound" class="btn btn-icon" type="button" aria-pressed="true"
               title="音效：开（点击静音）" aria-label="音效">
         <svg id="sound-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
