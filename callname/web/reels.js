@@ -61,6 +61,10 @@ export class ReelBoard {
     this.layout = { cols: 1, rows: 1, item: 0, slots: 1 };
     /** @type {string[]} */
     this.names = [];
+    /** @type {number} 用户设定台数；0 = 按窗口自动（上限 9） */
+    this.userSlots = 0;
+    /** @type {number} 当前窗口+名单能放下的台数上限（relayout 里更新） */
+    this.capacity = MAX_SLOTS;
     this.spinning = false;
     this.layoutDirty = false;
     /** @type {(() => void) | null} */
@@ -85,6 +89,15 @@ export class ReelBoard {
   }
 
   /**
+   * 用户设定的台数（0 = 自动）。固定台数时装不下就用更小的 item，
+   * 但不超过窗口能放下的上限；调用方负责随后 relayout()。
+   * @param {number} slots
+   */
+  setUserSlots(slots) {
+    this.userSlots = Math.max(0, Math.min(slots, MAX_SLOTS));
+  }
+
+  /**
    * 重新计算布局；尺寸没变就不重建 DOM（重建会打断动画并闪一下）。
    * @param {boolean} [force] 名单人数变化时也要重建
    * @returns {boolean} 是否发生了重建
@@ -101,37 +114,62 @@ export class ReelBoard {
       style.getPropertyValue('--font-mono') || 'monospace',
     );
 
-    let best = /** @type {Layout | null} */ (null);
-    for (let rows = 1; rows <= MAX_ROWS; rows += 1) {
-      for (let cols = 1; cols <= MAX_COLS; cols += 1) {
-        const cellW = (width - LANE_GAP * (cols - 1)) / cols;
-        const cellH = (height - LANE_GAP * (rows - 1)) / rows;
-        if (cellW <= 0 || cellH <= 0) continue;
-        const item = Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD));
-        if (item < MIN_ITEM) continue;
-        const slots = cols * rows;
-        if (
-          !best
-          || slots > best.slots
-          || (slots === best.slots && item > best.item)
-        ) {
-          best = { cols, rows, item: Math.floor(item), slots };
+    const biggest = (minItem, pick) => {
+      let best = /** @type {Layout | null} */ (null);
+      for (let rows = 1; rows <= MAX_ROWS; rows += 1) {
+        for (let cols = 1; cols <= MAX_COLS; cols += 1) {
+          if (pick && !pick(cols, rows)) continue;
+          const cellW = (width - LANE_GAP * (cols - 1)) / cols;
+          const cellH = (height - LANE_GAP * (rows - 1)) / rows;
+          if (cellW <= 0 || cellH <= 0) continue;
+          const item = Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD));
+          if (item < minItem) continue;
+          const slots = cols * rows;
+          if (
+            !best
+            || slots > best.slots
+            || (slots === best.slots && item > best.item)
+          ) {
+            best = { cols, rows, item: Math.floor(item), slots };
+          }
         }
       }
+      return best;
+    };
+
+    // 默认要求每台 item >= 84；固定台数时装不下就退一步，
+    // 用更小的 item 也要把用户要的台数摆出来（由调用方保证 slots 可行）。
+    let best = biggest(MIN_ITEM, 0);
+    // 固定台数时按实际需要的行列单独算 item：只要 3 台却沿用 3×2 的格高
+    // 会让数字偏小，反过来 6 台用 3×1 的格子则根本放不下。
+    if (this.userSlots) {
+      const cols = Math.min(MAX_COLS, this.userSlots);
+      const rows = Math.ceil(this.userSlots / cols);
+      const fitted = biggest(0, (c, r) => c === cols && r === rows);
+      if (fitted) best = fitted;
     }
+    if (!best) best = biggest(0, 0);
     // 窗口小到连一台都放不下时，保底给一台，宁可名字略挤也不空白
     if (!best) best = { cols: 1, rows: 1, item: MIN_ITEM, slots: 1 };
 
-    // 台位数不超过启用人数（名单 2 人就没必要摆 6 个空台），但至少 1 台。
-    // 空名单也要按上限摆：去掉最后几个名字时布局不能跟着一跳一跳地缩。
+    // 台数上限：窗口装得下多少（自动模式就是按窗口最多排）、用户设定、
+    // 启用人数三者取小，至少 1 台。空名单按上限摆：去掉最后几个名字时
+    // 布局不能跟着一跳一跳地缩。
     const rosterCap = this.names.length || MAX_SLOTS;
-    const lanes = Math.min(best.slots, MAX_SLOTS, Math.max(1, rosterCap));
+    this.capacity = Math.min(MAX_SLOTS, best.slots, Math.max(1, rosterCap));
+    const wanted = this.userSlots || MAX_SLOTS;
+    const lanes = Math.min(this.capacity, wanted);
+    // 实际网格要装下 lanes：最多 3 列，行数按需补。
+    // 不能沿用 best 的行列——比如「2×2 只摆 3 台」再调回 6 台时，
+    // 2×2 放不下，必须补成 3×2，而不是退化成一行 6 列。
+    const cols = Math.min(MAX_COLS, lanes);
+    const rows = Math.ceil(lanes / cols);
     const same = !force
-      && best.cols === this.layout.cols
-      && best.rows === this.layout.rows
+      && cols === this.layout.cols
+      && rows === this.layout.rows
       && best.item === this.layout.item
       && lanes === this.reels.length;
-    this.layout = { cols: best.cols, rows: best.rows, item: best.item, slots: lanes };
+    this.layout = { cols, rows, item: best.item, slots: lanes };
     if (same) return false;
 
     this._rebuild(lanes);
@@ -152,9 +190,8 @@ export class ReelBoard {
       `${Math.round(item * ITEM_RATIO)}px`,
     );
 
-    // 行数按实际台位收紧，避免 2 台时被摊到 2 行
-    const usedRows = Math.min(rows, Math.ceil(lanes / cols));
-    this.container.style.setProperty('--rows', String(usedRows));
+    // 行数已按实际台位收紧，这里直接用布局里的 rows（2 台时不会被摊到 2 行）
+    this.container.style.setProperty('--rows', String(rows));
 
     for (let index = 0; index < lanes; index += 1) {
       const fragment = /** @type {DocumentFragment} */ (this.template.content.cloneNode(true));
@@ -311,6 +348,12 @@ export class ReelBoard {
     });
   }
 
+  /** 当前台数上限；relayout 会更新，未布局时按名单人数估算。 */
+  syncCapacity() {
+    this.capacity = Math.min(MAX_SLOTS, Math.max(1, this.names.length || MAX_SLOTS));
+    return this.capacity;
+  }
+
   /** @private 把本批结果按顺序填进台位；多余台位清空并变暗。 */
   _fill(slots) {
     this.reels.forEach((reel, index) => {
@@ -329,9 +372,13 @@ export class ReelBoard {
   }
 
   /** @private 布局脏了就在空闲时补一次重排。 */
+  /**
+   * @private 布局脏了就在空闲时补一次重排。
+   * force：旋转中 resize 也可能只是台数变了，尺寸没变也要重建。
+   */
   _afterIdle() {
     if (!this.layoutDirty) return;
     this.layoutDirty = false;
-    if (this.relayout() && this._onRebuilt) this._onRebuilt();
+    if (this.relayout(true) && this._onRebuilt) this._onRebuilt();
   }
 }
