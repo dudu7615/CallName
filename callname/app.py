@@ -72,16 +72,26 @@ def _prepare_environment() -> None:
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
 
 
+def _busy(state: object) -> bool:
+    """抽签是否还在进行。
+
+    自动模式整个动画期间没有 `spinning`（那个变量只给手动停模式用），
+    只有 `busy`；手动模式是 `spinning` 或 `starting`。三者取或。
+    """
+    if not isinstance(state, dict):
+        return False
+    return bool(state.get("spinning") or state.get("starting") or state.get("busy"))
+
+
 def _wait_idle(window: webview.Window, *, timeout: float) -> None:
-    """轮询 __state().spinning，直到所有滚轮停稳或超时。
+    """轮询 __state()，直到抽签结束或超时。
 
     自动模式是多台错开停下（3.0s + 每台 300~600ms），固定 sleep 会随台数变多
     而截断动画；手动模式则要看到用户真的停完。两种模式共用这一处等待。
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        state = window.evaluate_js("window.__state ? window.__state() : null")
-        if not isinstance(state, dict) or not state.get("spinning"):
+        if not _busy(window.evaluate_js("window.__state ? window.__state() : null")):
             return
         time.sleep(0.1)
 
