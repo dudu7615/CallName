@@ -15,9 +15,18 @@ from loguru import logger
 
 from callname.db import Database
 from callname.models import Person
-from callname.schemas import ApiResponse, DrawResult, PersonItem, StatusResult, fail, ok
+from callname.schemas import (
+    ApiResponse,
+    DrawBatchResult,
+    DrawSlot,
+    PersonItem,
+    StatusResult,
+    fail,
+    ok,
+)
 
 DECOY_COUNT = 31
+MAX_DRAW_BATCH = 9
 
 
 def _id_names(people: Iterable[Person | PersonItem]) -> dict[int, str]:
@@ -59,7 +68,17 @@ class DrawSession:
             )
 
     # -- 抽签 -------------------------------------------------------------
-    def draw(self) -> ApiResponse[DrawResult]:
+    def draw(self) -> ApiResponse[DrawBatchResult]:
+        """抽一人；保留这个入口给单测和「只抽一个」的调用方。"""
+        return self.draw_many(1)
+
+    def draw_many(self, count: int) -> ApiResponse[DrawBatchResult]:
+        """一次抽 count 人（多台滚轮），结果按台位顺序返回。
+
+        不变量：同一批结果里不会出现同名两人；本批所有中奖者都不会作为
+        任何一台的假名。不够抽时少抽，不会为了凑数跨轮。
+        """
+        count = max(1, min(int(count), MAX_DRAW_BATCH))
         with self._lock:
             people = self._db.active_people()
             if not people:
@@ -81,36 +100,41 @@ class DrawSession:
             else:
                 cycle = self._db.get_cycle()
 
-            pick = self._pick(remaining)
+            picks = self._pick_many(remaining, count)
 
             # 先落库再播动画：动画播到一半被杀掉，这次抽签也算数。
-            self._db.record_draw(
-                person_id=pick.id or 0,
-                name=pick.name,
-                weight=pick.weight,
-                cycle=cycle,
+            # 整批一个事务：失败就一个都不记，不会留下「记了次数但没展示」的人。
+            self._db.record_draws(
+                [(pick.id or 0, pick.name, pick.weight) for pick in picks],
+                cycle,
             )
-            if pick.id is not None:
-                self._drawn[pick.id] = pick.name
-                if self._on_drawn is not None:
-                    self._on_drawn(pick.id)
+            for pick in picks:
+                if pick.id is not None:
+                    self._drawn[pick.id] = pick.name
+                    if self._on_drawn is not None:
+                        self._on_drawn(pick.id)
 
-            decoys = self._decoys(people, pick.name)
+            banned = {pick.name for pick in picks}
+            slots = [
+                DrawSlot(
+                    id=pick.id or 0,
+                    name=pick.name,
+                    weight=pick.weight,
+                    decoys=self._decoys(people, pick.name, banned),
+                )
+                for pick in picks
+            ]
             remaining_count = len(people) - self._drawn_active(people)
             logger.info(
-                "draw id={} name={} cycle={} remaining={} auto_reset={}",
-                pick.id,
-                pick.name,
+                "draw names={} cycle={} remaining={} auto_reset={}",
+                [pick.name for pick in picks],
                 cycle,
                 remaining_count,
                 auto_reset,
             )
             return ok(
-                DrawResult(
-                    id=pick.id or 0,
-                    name=pick.name,
-                    weight=pick.weight,
-                    decoys=decoys,
+                DrawBatchResult(
+                    slots=slots,
                     total=len(people),
                     remaining=remaining_count,
                     cycle=cycle,
@@ -134,11 +158,42 @@ class DrawSession:
             return self._rng.choice(candidates)
         return self._rng.choices(candidates, weights=weights, k=1)[0]
 
-    def _decoys(self, people: list[Person], winner: str) -> list[str]:
-        """滚轮假名池：本轮还没抽到的人，避免立刻出现重复的已抽名字。"""
-        pool = [person.name for person in people if person.id not in self._drawn]
-        if len(pool) < 2:
-            pool = [winner]
+    def _pick_many(self, candidates: list[Person], count: int) -> list[Person]:
+        """批量 PL 抽样：每步把中奖者从池里拿走，保持权重=优先级的语义。
+
+        姓名在库里允许重复（管理窗口只警告不阻止），但同一批结果不能出现
+        同名两人——否则画面上看起来像抽重了。同名候选直接丢弃后重试。
+        """
+        pool = list(candidates)
+        picks: list[Person] = []
+        used: set[str] = set()
+        while pool and len(picks) < count:
+            pick = self._pick(pool)
+            pool.remove(pick)
+            if pick.name in used:
+                continue
+            used.add(pick.name)
+            picks.append(pick)
+        return picks
+
+    def _decoys(self, people: list[Person], winner: str, banned: set[str]) -> list[str]:
+        """滚轮假名池：本轮还没抽到、且不是本批中奖者的人。
+
+        假名不排除本批中奖者的话，另一台转动中会闪出本批的结果，等于提前剧透。
+        池子太小时也**绝不把赢家名字放进去**：宁可重复同一个非赢家假名，
+        也不能让本台转动中提前出现自己的结果。全部候选都被排除时（只剩
+        本台赢家一人可选）返回空列表，前端会退化为只转这一格。
+        """
+        pool = [
+            person.name
+            for person in people
+            if person.id not in self._drawn
+            and person.name not in banned
+            and person.name != winner
+        ]
+        if not pool:
+            # 没有安全的假名：返回空池，前端用占位符转，不会泄露结果
+            return []
         return [self._rng.choice(pool) for _ in range(DECOY_COUNT)]
 
     def _sync(self, current: Mapping[int, str]) -> None:

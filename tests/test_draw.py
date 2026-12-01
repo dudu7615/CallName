@@ -14,7 +14,8 @@ def _draw_once(session: DrawSession) -> str:
     response = session.draw()
     assert response.ok, response.error
     assert response.data is not None
-    return response.data.name
+    assert len(response.data.slots) == 1
+    return response.data.slots[0].name
 
 
 def test_each_person_once_per_round(seeded: Database) -> None:
@@ -103,6 +104,11 @@ def test_all_zero_weights_fall_back_to_uniform() -> None:
         def get_roster_version(self) -> int:
             return 0
 
+        def record_draws(
+            self, picks: list[tuple[int, str, int]], cycle: int
+        ) -> None:
+            self.calls = getattr(self, "calls", 0) + len(picks)
+
         def record_draw(self, person_id: int, name: str, weight: int, cycle: int) -> None:
             self.calls = getattr(self, "calls", 0) + 1
 
@@ -110,7 +116,7 @@ def test_all_zero_weights_fall_back_to_uniform() -> None:
     session = DrawSession(fake, rng=random.Random(3))  # type: ignore[arg-type]
     response = session.draw()
     assert response.ok and response.data is not None
-    assert response.data.name in {"甲", "乙"}
+    assert response.data.slots[0].name in {"甲", "乙"}
 
 
 def test_inactive_never_drawn(db: Database) -> None:
@@ -128,9 +134,11 @@ def test_single_person_always_wins(db: Database) -> None:
     session = DrawSession(db, rng=random.Random(11))
     response = session.draw()
     assert response.data is not None
-    assert response.data.name == "唯一"
-    assert len(response.data.decoys) == 31
-    assert set(response.data.decoys) == {"唯一"}
+    slot = response.data.slots[0]
+    assert slot.name == "唯一"
+    # 没有别的名字可作假名时返回空池，前端用占位符转；
+    # 绝不能把赢家名字放进假名里——那会在转动中直接亮出结果。
+    assert slot.decoys == []
 
 
 def test_empty_roster_returns_error(db: Database) -> None:
@@ -152,14 +160,32 @@ def test_all_inactive_returns_error(db: Database) -> None:
     assert response.error.code == "EMPTY_ROSTER"
 
 
+def test_decoys_never_contain_any_batch_winner(db: Database) -> None:
+    """小名单时假名池会耗尽，但绝不能退化成「把赢家放进假名」——
+    那会让本台转动中就亮出结果。宁可返回空池，前端用占位符转。"""
+    for name in "ABC":
+        db.add_person(name, 1)
+    session = DrawSession(db, rng=random.Random(29))
+    # 本轮只剩最后一个人时，另外两个已抽走、本批赢家又只有一个可选，
+    # 假名池必然是空的。
+    for _ in range(2):
+        assert session.draw().ok
+    last = session.draw()
+    assert last.ok and last.data is not None
+    slot = last.data.slots[0]
+    assert slot.decoys == []
+    assert slot.name not in slot.decoys
+
+
 def test_decoys_exclude_already_drawn(seeded: Database) -> None:
     session = DrawSession(seeded, rng=random.Random(13))
     drawn: set[str] = set()
     for _ in range(20):
         response = session.draw()
         assert response.data is not None
-        drawn.add(response.data.name)
-        assert not (set(response.data.decoys) & drawn - {response.data.name})
+        slot = response.data.slots[0]
+        drawn.add(slot.name)
+        assert not (set(slot.decoys) & drawn - {slot.name})
 
 
 def test_result_is_json_serialisable(seeded: Database) -> None:
@@ -195,7 +221,7 @@ def test_deleting_drawn_person_keeps_remaining_consistent(db: Database) -> None:
     session = DrawSession(db, rng=random.Random(31))
     first = session.draw()
     assert first.ok and first.data is not None
-    assert db.delete_person(first.data.id) is True
+    assert db.delete_person(first.data.slots[0].id) is True
 
     for _ in range(2):
         response = session.draw()
@@ -203,3 +229,81 @@ def test_deleting_drawn_person_keeps_remaining_consistent(db: Database) -> None:
         status = session.status()
         assert response.data.remaining == status.remaining, "两处 remaining 必须一致"
         assert response.data.remaining >= 0, "删人后 remaining 不能为负"
+
+
+def test_draw_many_returns_distinct_names(seeded: Database) -> None:
+    session = DrawSession(seeded, rng=random.Random(41))
+    response = session.draw_many(3)
+    assert response.ok and response.data is not None
+    names = [slot.name for slot in response.data.slots]
+    assert len(names) == 3
+    assert len(set(names)) == 3, "同一批不能出现重名"
+    assert response.data.remaining == 49
+    assert response.data.auto_reset is False
+    status = session.status()
+    assert status.drawn == 3
+
+
+def test_draw_many_clamps_to_remaining_without_reset(db: Database) -> None:
+    """余量不足台数时只抽剩下的人，不为了凑数自动开新一轮。"""
+    for name in "ABCDE":
+        db.add_person(name, 1)
+    session = DrawSession(db, rng=random.Random(43))
+    first = session.draw_many(3)
+    assert first.ok and first.data is not None
+    first_names = {slot.name for slot in first.data.slots}
+    assert len(first_names) == 3
+    response = session.draw_many(5)
+    assert response.ok and response.data is not None
+    left = {slot.name for slot in response.data.slots}
+    assert left == set("ABCDE") - first_names, "余量不足时只抽剩下的人"
+    assert response.data.auto_reset is False
+    assert response.data.cycle == 1
+    assert response.data.remaining == 0
+
+
+def test_draw_many_auto_resets_only_when_round_exhausted(db: Database) -> None:
+    for name in "ABCD":
+        db.add_person(name, 1)
+    session = DrawSession(db, rng=random.Random(47))
+    assert len(session.draw_many(4).data.slots) == 4  # type: ignore[union-attr]
+    exhausted = session.draw_many(2)
+    assert exhausted.ok and exhausted.data is not None
+    assert exhausted.data.auto_reset is True
+    assert exhausted.data.cycle == 2
+    assert len(exhausted.data.slots) == 2
+    assert exhausted.data.remaining == 2
+
+
+def test_draw_many_decoys_exclude_batch_winners(seeded: Database) -> None:
+    session = DrawSession(seeded, rng=random.Random(53))
+    for _ in range(5):
+        response = session.draw_many(4)
+        assert response.ok and response.data is not None
+        winners = {slot.name for slot in response.data.slots}
+        for slot in response.data.slots:
+            assert not (set(slot.decoys) & winners), "本批中奖者不能出现在任何一台的假名里"
+
+
+def test_duplicate_names_never_share_a_batch(db: Database) -> None:
+    """库里有同名两人（管理窗口只警告不阻止），同一批也只能出一个。"""
+    for _ in range(3):
+        db.add_person("同名", 1)
+    for name in "甲乙丙":
+        db.add_person(name, 1)
+    session = DrawSession(db, rng=random.Random(59))
+    response = session.draw_many(5)
+    assert response.ok and response.data is not None
+    names = [slot.name for slot in response.data.slots]
+    assert len(names) == 4, "三个同名 + 三个不同名，本批最多 4 个不同姓名"
+    assert len(set(names)) == len(names)
+    assert names.count("同名") == 1
+
+
+def test_draw_many_result_is_json_serialisable(seeded: Database) -> None:
+    session = DrawSession(seeded, rng=random.Random(61))
+    response = session.draw_many(9)
+    assert response.ok and response.data is not None
+    dumped = json.dumps(response.model_dump(mode="json"), ensure_ascii=False)
+    assert '"slots"' in dumped
+

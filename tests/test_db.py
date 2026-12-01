@@ -83,6 +83,26 @@ def test_record_draw_is_atomic(db: Database) -> None:
         assert len(session.scalars(select(DrawLog)).all()) == workers * per_worker
 
 
+def test_record_draws_is_all_or_nothing(db: Database) -> None:
+    """一批里有一条写不进去，整批都要回滚，不能留下半截记录。
+
+    person.id 是外键，塞一个不存在的 id 就会在 commit 时失败；
+    如果逐条提交，前面那条已经算进 draw_count 了。
+    """
+    person = db.add_person("原子", 1).person
+    assert person.id is not None
+    pid = person.id
+
+    with pytest.raises(Exception):
+        db.record_draws([(pid, "原子", 1), (999_999, "幽灵", 1)], 1)
+
+    refreshed = db.get_person(pid)
+    assert refreshed is not None
+    assert refreshed.draw_count == 0, "整批失败时前面的记录也必须回滚"
+    with db.session() as session:
+        assert session.scalars(select(DrawLog)).all() == []
+
+
 def test_clear_draw_counts_clears_logs(db: Database) -> None:
     person = db.add_person("清零", 1).person
     assert person.id is not None

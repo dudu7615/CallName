@@ -48,18 +48,74 @@ class StatusResult(BaseModel):
     names: list[str] = Field(default_factory=list, description="启用者的名字，前端造假名用")
 
 
-class DrawResult(BaseModel):
-    """一次抽签的结果。"""
+class DrawSlot(BaseModel):
+    """一台滚轮要展示的结果。"""
 
     id: int = Field(description="被抽中者的 person.id")
     name: str = Field(description="被抽中者的名字")
     weight: int = Field(description="被抽中者的权重")
     decoys: list[str] = Field(default_factory=list, description="滚轮上方/下方的假名")
+
+
+class DrawBatchResult(BaseModel):
+    """一次抽签的结果，可同时抽多人（多台滚轮）。"""
+
+    slots: list[DrawSlot] = Field(description="本批结果，按台位从左到右排列")
     total: int = Field(description="名单总人数")
     remaining: int = Field(description="本次抽完后本轮还剩多少人")
     cycle: int = Field(description="本次抽签所属轮次")
     auto_reset: bool = Field(default=False, description="是否因抽完而自动开启了新一轮")
     roster_version: int = Field(description="名单版本号")
+
+
+class AutoStateLayout(BaseModel):
+    """`--auto` 自测读取的当前布局。"""
+
+    cols: int = Field(description="网格列数")
+    rows: int = Field(description="网格行数")
+    item: int = Field(description="单格高度（px）")
+
+
+class AutoState(BaseModel):
+    """`window.__state()` 的快照，供 main.py --auto 轮询。
+
+    这是 JS → Python 过桥的结构，按 CLAUDE.md 必须建模而不是裸 dict。
+    JS 侧 `main.js` 的 `window.__state()` 与这些字段一一对应。
+    """
+
+    busy: bool = Field(description="自动模式抽签进行中")
+    idle: bool = Field(description="是否停在待机画面")
+    manual: bool = Field(description="是否手动停模式")
+    starting: bool = Field(description="手动模式下抽签请求尚未返回")
+    spinning: bool = Field(description="手动模式下滚轮仍在转")
+    sound: bool = Field(description="音效开关")
+    sound_ready: bool = Field(description="AudioContext 是否已解锁")
+    sound_error: str | None = Field(default=None, description="音效初始化失败原因")
+    ticks: int = Field(description="tick 回调原始次数")
+    finishes: int = Field(description="finish 回调原始次数")
+    ticks_played: int = Field(description="tick 真正发声次数")
+    finishes_played: int = Field(description="finish 真正发声次数")
+    cycle: int | None = Field(default=None, description="当前轮次")
+    remaining: int | None = Field(default=None, description="本轮剩余人数")
+    active: int | None = Field(default=None, description="启用人数")
+    slots: int = Field(description="当前台数")
+    draw_slots: int = Field(description="台数设置：0 = 自动")
+    capacity: int = Field(description="台数上限")
+    spinning_count: int = Field(description="仍在转的台数")
+    pending_stops: int = Field(description="手动模式还剩几台没停")
+    layout: AutoStateLayout = Field(description="当前布局")
+    winners: list[str] = Field(description="各台已点亮的名字，空台位为空串")
+    lanes: int = Field(description="实际台位数")
+    layout_dirty: bool = Field(description="布局待重排")
+
+    @property
+    def running(self) -> bool:
+        """抽签是否还在进行。
+
+        自动模式整个动画期间没有 `spinning`（那个变量只给手动停模式用），
+        只有 `busy`；手动模式是 `spinning` 或 `starting`。三者取或。
+        """
+        return self.spinning or self.starting or self.busy
 
 
 class DrawMode(StrEnum):
@@ -74,6 +130,10 @@ class SettingsResult(BaseModel):
 
     draw_mode: DrawMode = Field(description="auto = 点一次自动停；manual = 点开始持续转、点停才停")
     sound_enabled: bool = Field(default=True, description="转盘音效开关，存在 meta 表")
+    draw_slots: int = Field(
+        default=0,
+        description="台数上限：0 = 自动（按窗口最多 9 台），1~9 = 固定台数",
+    )
 
 
 class PersonItem(BaseModel):

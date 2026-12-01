@@ -7,7 +7,7 @@ engine 本身是线程安全的，连接池会把连接借给任意线程，因�
 """
 
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +38,10 @@ META_CYCLE = "cycle"
 META_ADMIN_PASSWORD = "admin_password"
 META_DRAW_MODE = "draw_mode"
 META_SOUND_ENABLED = "sound_enabled"
+META_DRAW_SLOTS = "draw_slots"
+
+#: 台数上限与自动布局一致；0 表示「按窗口自动」。
+MAX_DRAW_SLOTS = 9
 
 
 class DbError(Exception):
@@ -241,6 +245,22 @@ class Database:
     def set_sound_enabled(self, enabled: bool) -> None:
         self.set_meta(META_SOUND_ENABLED, "1" if enabled else "0")
 
+    def get_draw_slots(self) -> int:
+        """台数上限：0 = 按窗口自动；脏值/越界一律夹回合法区间，不打断启动。"""
+        raw = self.get_meta(META_DRAW_SLOTS, "0")
+        try:
+            value = int(raw)
+        except ValueError:
+            logger.warning("invalid draw_slots in meta: {!r}, fallback to auto", raw)
+            return 0
+        if value <= 0:
+            return 0
+        return min(value, MAX_DRAW_SLOTS)
+
+    def set_draw_slots(self, slots: int) -> None:
+        value = max(0, min(int(slots), MAX_DRAW_SLOTS))
+        self.set_meta(META_DRAW_SLOTS, str(value))
+
     def get_cycle(self) -> int:
         return int(self.get_meta(META_CYCLE, "1"))
 
@@ -377,23 +397,35 @@ class Database:
         必须用 `draw_count = draw_count + 1` 的 UPDATE；ORM 读-改-写在并发
         下会静默丢更新（实测 8 线程 800 次只记到 133 次）。
         """
+        self.record_draws([(person_id, name, weight)], cycle)
+
+    def record_draws(
+        self, picks: Sequence[tuple[int, str, int]], cycle: int
+    ) -> None:
+        """一批抽签在**同一个事务**里落库。
+
+        多台同时抽时逐个提交：第 3 个写失败，前 2 个已经落库，而调用方拿到
+        的是错误信封，本轮的 `_drawn` 也没更新——那两个人会既记了次数又能被
+        再抽到。整批要么全记、要么全不记，才不会出现这种半截状态。
+        """
         with self.transaction() as session:
-            session.execute(
-                update(Person)
-                .where(col(Person.id) == person_id)
-                .values(
-                    draw_count=col(Person.draw_count) + 1,
-                    last_drawn_at=_utcnow(),
+            for person_id, name, weight in picks:
+                session.execute(
+                    update(Person)
+                    .where(col(Person.id) == person_id)
+                    .values(
+                        draw_count=col(Person.draw_count) + 1,
+                        last_drawn_at=_utcnow(),
+                    )
                 )
-            )
-            session.add(
-                DrawLog(
-                    person_id=person_id,
-                    name_snapshot=name,
-                    weight_snapshot=weight,
-                    cycle=cycle,
+                session.add(
+                    DrawLog(
+                        person_id=person_id,
+                        name_snapshot=name,
+                        weight_snapshot=weight,
+                        cycle=cycle,
+                    )
                 )
-            )
 
     def clear_draw_counts(self) -> ClearCountsResult:
         with self.transaction() as session:

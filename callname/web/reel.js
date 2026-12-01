@@ -18,6 +18,10 @@ const MANUAL_REPEATS = 4;       // 周期重复份数，要覆盖停止时可能
 const MANUAL_CELL_MS = 26;      // 匀速阶段每格耗时
 const MANUAL_TICK_EVERY = 3;    // 手动停模式每跨几格响一次（约 13 次/秒）
 
+// 假名池为空时的占位（名单剩 1 人、且要抽的就是他）。绝不能退化成赢家名字，
+// 否则转动中就把结果亮出来了。用固定宽度的符号，视觉上仍是「在转」。
+const EMPTY_DECOY = '···';
+
 /** @typedef {{ id: number, name: string, weight: number }} Winner */
 /** @typedef {{ onTick?: (() => void) | null, onFinish?: (() => void) | null }} ReelHooks */
 
@@ -62,11 +66,35 @@ export class Reel {
     // 返回的是目标值，不能用。
     /** @type {number} */
     this._probeRaf = 0;
+    /** @type {number} */
+    this._popTimer = 0;
     /** @type {boolean} */
     this._probing = false;
     this._probeStartY = 0;
     this._probeH = 0;
     this._probeIndex = 0;
+  }
+
+  /** 空台位：取消动画并清空内容，避免空位残留上一个名字。 */
+  clear() {
+    this._cancelLoop();
+    this.winnerEl = null;
+    this._pendingWinner = null;
+    this.strip.replaceChildren();
+    this.strip.style.transition = 'none';
+    this.strip.style.transform = 'translate3d(0, 0, 0)';
+    this.clip.classList.remove('is-kicking');
+  }
+
+  /** 重建前销毁：多台布局变化时每个实例都要停掉自己的 rAF / 探针 / 定时器。 */
+  dispose() {
+    this._cancelLoop();
+    window.clearTimeout(this._popTimer);
+    this.winnerEl = null;
+    this._pendingWinner = null;
+    this.strip.replaceChildren();
+    this._onTick = null;
+    this._onFinish = null;
   }
 
   /** 用名字数组构建条带，winIndex 位置是赢家（先不加高亮，由 reveal() 揭开）。 */
@@ -90,7 +118,8 @@ export class Reel {
     this.winnerEl.classList.add('win');
     if (!pop) return;
     this.winnerEl.classList.add('pop');
-    window.setTimeout(() => {
+    window.clearTimeout(this._popTimer);
+    this._popTimer = window.setTimeout(() => {
       if (this.winnerEl) this.winnerEl.classList.remove('pop');
     }, 740);
   }
@@ -208,7 +237,7 @@ export class Reel {
    */
   startInfinite(decoys, winner) {
     this._cancelLoop();
-    const pool = decoys.length ? decoys : [winner.name];
+    const pool = decoys.length ? decoys : [EMPTY_DECOY];
     const total = MANUAL_PATTERN * MANUAL_REPEATS;
     const frag = document.createDocumentFragment();
     for (let index = 0; index < total; index += 1) {
@@ -253,6 +282,11 @@ export class Reel {
   stopInfinite() {
     if (!this._spinning) return;
     this._landNext();
+  }
+
+  /** 当前是否在持续旋转（手动停模式）。 */
+  isSpinning() {
+    return this._spinning;
   }
 
   /** @private 立刻停到下一格，把赢家名字写进那一格并点亮。 */
@@ -373,11 +407,12 @@ export class Reel {
     this._probeRaf = 0;
   }
 
-  /** @private */
+  /** @private 空池时用占位符，避免 `pool.length === 0` 得到 undefined 格。 */
   _pick(pool, count) {
+    const source = pool.length ? pool : [EMPTY_DECOY];
     const list = [];
     for (let index = 0; index < count; index += 1) {
-      list.push(pool[index % pool.length]);
+      list.push(source[index % source.length]);
     }
     return list;
   }
