@@ -103,13 +103,11 @@ class DrawSession:
             picks = self._pick_many(remaining, count)
 
             # 先落库再播动画：动画播到一半被杀掉，这次抽签也算数。
-            for pick in picks:
-                self._db.record_draw(
-                    person_id=pick.id or 0,
-                    name=pick.name,
-                    weight=pick.weight,
-                    cycle=cycle,
-                )
+            # 整批一个事务：失败就一个都不记，不会留下「记了次数但没展示」的人。
+            self._db.record_draws(
+                [(pick.id or 0, pick.name, pick.weight) for pick in picks],
+                cycle,
+            )
             for pick in picks:
                 if pick.id is not None:
                     self._drawn[pick.id] = pick.name
@@ -182,14 +180,20 @@ class DrawSession:
         """滚轮假名池：本轮还没抽到、且不是本批中奖者的人。
 
         假名不排除本批中奖者的话，另一台转动中会闪出本批的结果，等于提前剧透。
+        池子太小时也**绝不把赢家名字放进去**：宁可重复同一个非赢家假名，
+        也不能让本台转动中提前出现自己的结果。全部候选都被排除时（只剩
+        本台赢家一人可选）返回空列表，前端会退化为只转这一格。
         """
         pool = [
             person.name
             for person in people
-            if person.id not in self._drawn and person.name not in banned
+            if person.id not in self._drawn
+            and person.name not in banned
+            and person.name != winner
         ]
-        if len(pool) < 2:
-            pool = [winner]
+        if not pool:
+            # 没有安全的假名：返回空池，前端用占位符转，不会泄露结果
+            return []
         return [self._rng.choice(pool) for _ in range(DECOY_COUNT)]
 
     def _sync(self, current: Mapping[int, str]) -> None:

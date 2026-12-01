@@ -104,6 +104,11 @@ def test_all_zero_weights_fall_back_to_uniform() -> None:
         def get_roster_version(self) -> int:
             return 0
 
+        def record_draws(
+            self, picks: list[tuple[int, str, int]], cycle: int
+        ) -> None:
+            self.calls = getattr(self, "calls", 0) + len(picks)
+
         def record_draw(self, person_id: int, name: str, weight: int, cycle: int) -> None:
             self.calls = getattr(self, "calls", 0) + 1
 
@@ -131,8 +136,9 @@ def test_single_person_always_wins(db: Database) -> None:
     assert response.data is not None
     slot = response.data.slots[0]
     assert slot.name == "唯一"
-    assert len(slot.decoys) == 31
-    assert set(slot.decoys) == {"唯一"}
+    # 没有别的名字可作假名时返回空池，前端用占位符转；
+    # 绝不能把赢家名字放进假名里——那会在转动中直接亮出结果。
+    assert slot.decoys == []
 
 
 def test_empty_roster_returns_error(db: Database) -> None:
@@ -152,6 +158,23 @@ def test_all_inactive_returns_error(db: Database) -> None:
     assert response.ok is False
     assert response.error is not None
     assert response.error.code == "EMPTY_ROSTER"
+
+
+def test_decoys_never_contain_any_batch_winner(db: Database) -> None:
+    """小名单时假名池会耗尽，但绝不能退化成「把赢家放进假名」——
+    那会让本台转动中就亮出结果。宁可返回空池，前端用占位符转。"""
+    for name in "ABC":
+        db.add_person(name, 1)
+    session = DrawSession(db, rng=random.Random(29))
+    # 本轮只剩最后一个人时，另外两个已抽走、本批赢家又只有一个可选，
+    # 假名池必然是空的。
+    for _ in range(2):
+        assert session.draw().ok
+    last = session.draw()
+    assert last.ok and last.data is not None
+    slot = last.data.slots[0]
+    assert slot.decoys == []
+    assert slot.name not in slot.decoys
 
 
 def test_decoys_exclude_already_drawn(seeded: Database) -> None:
