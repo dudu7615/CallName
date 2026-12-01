@@ -138,7 +138,8 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
 
 - `callname.db` 在程序目录旁，已被 `.gitignore` 忽略，不要提交。
 - 表：`person`（权重 / 累计次数 / 启用）、`draw_log`（审计）、
-  `meta`（`roster_version` / `cycle` / `admin_password` / `draw_mode` / `sound_enabled`）。
+  `meta`（`roster_version` / `cycle` / `admin_password` / `draw_mode` / `sound_enabled` /
+  `draw_slots`）。
 - 迁移：`PRAGMA user_version` + `MIGRATIONS` 列表；加迁移时追加函数并递增版本号。
 
 ## 测试与验收
