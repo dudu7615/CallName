@@ -31,7 +31,10 @@ def test_main_flow_is_json_serialisable(db: Database) -> None:
     slots = drawn["data"]["slots"]  # type: ignore[index]
     assert isinstance(slots, list) and len(slots) == 1
     assert slots[0]["name"] in {"甲", "乙"}
-    assert len(slots[0]["decoys"]) in {0, 31}
+    # 2 人名单里扣掉本批赢家还剩 1 个假名来源，必须真的填满 31 格；
+    # 写成 `in {0, 31}` 会让「一个假名都没有」的回归蒙混过关。
+    assert len(slots[0]["decoys"]) == 31
+    assert slots[0]["name"] not in slots[0]["decoys"]
 
     reset = _assert_json(api.reset())
     assert reset["ok"] is True
@@ -47,6 +50,28 @@ def test_draw_count_is_clamped(seeded: Database) -> None:
     api.reset()
     payload = _assert_json(api.draw(0))
     assert len(payload["data"]["slots"]) == 1  # type: ignore[index]
+
+
+def test_draw_count_must_be_integer(seeded: Database) -> None:
+    """桥上传小数不能静默截断：3.7 个台位是调用方的 bug，要报错而不是抽 3 个。"""
+    api = MainApi(session=DrawSession(seeded, rng=random.Random(71)), db=seeded)
+
+    fractional = _assert_json(api.draw(3.7))  # type: ignore[arg-type]
+    assert fractional["ok"] is False
+    assert fractional["error"]["code"] == "BAD_COUNT"  # type: ignore[index]
+
+    # 整数值的 float 与数字字符串仍然接受（JS 的数字全是 float）
+    assert _assert_json(api.draw(3.0))["ok"] is True  # type: ignore[arg-type]
+    api.reset()
+    assert _assert_json(api.draw("2"))["ok"] is True  # type: ignore[arg-type]
+
+
+def test_draw_slots_must_be_integer(db: Database) -> None:
+    api = MainApi(session=DrawSession(db), db=db)
+    bad = _assert_json(api.set_draw_slots(2.5))  # type: ignore[arg-type]
+    assert bad["ok"] is False
+    assert bad["error"]["code"] == "BAD_SLOTS"  # type: ignore[index]
+    assert _assert_json(api.get_settings())["data"]["draw_slots"] == 0  # type: ignore[index]
 
 
 def test_main_empty_roster_envelope(db: Database) -> None:

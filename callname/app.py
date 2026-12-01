@@ -11,12 +11,14 @@ from typing import Literal
 
 import webview
 from loguru import logger
+from pydantic import ValidationError
 
 from callname import __version__
 from callname.api import MainApi, ManageApi
 from callname.db import Database
 from callname.draw import DrawSession
 from callname.paths import APP_DIR, DB_PATH, ICON, LOG_PATH, WEB_DIR
+from callname.schemas import AutoState
 
 # 与 style.css 的 --bg 一致：窗口创建时就用它，避免启动白闪。
 BOARD_BG = "#070d18"
@@ -72,28 +74,32 @@ def _prepare_environment() -> None:
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
 
 
-def _busy(state: object) -> bool:
-    """抽签是否还在进行。
+def _read_state(window: webview.Window) -> AutoState | None:
+    """读一次 `__state()` 并校验成模型；页面没就绪或字段不全时返回 None。"""
+    raw = window.evaluate_js("window.__state ? window.__state() : null")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return AutoState.model_validate(raw)
+    except ValidationError as exc:
+        logger.warning("auto state payload rejected: {}", exc)
+        return None
 
-    自动模式整个动画期间没有 `spinning`（那个变量只给手动停模式用），
-    只有 `busy`；手动模式是 `spinning` 或 `starting`。三者取或。
-    """
-    if not isinstance(state, dict):
-        return False
-    return bool(state.get("spinning") or state.get("starting") or state.get("busy"))
 
-
-def _wait_idle(window: webview.Window, *, timeout: float) -> None:
-    """轮询 __state()，直到抽签结束或超时。
+def _wait_idle(window: webview.Window, *, timeout: float) -> bool:
+    """轮询 __state()，直到抽签结束。返回 False 表示超时仍未停。
 
     自动模式是多台错开停下（3.0s + 每台 300~600ms），固定 sleep 会随台数变多
     而截断动画；手动模式则要看到用户真的停完。两种模式共用这一处等待。
+    超时必须让调用方知道：继续当它「已结束」会静默少抽一次。
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not _busy(window.evaluate_js("window.__state ? window.__state() : null")):
-            return
+        state = _read_state(window)
+        if state is None or not state.running:
+            return True
         time.sleep(0.1)
+    return False
 
 
 def _start_auto(window: webview.Window, count: int) -> None:
@@ -106,21 +112,34 @@ def _start_auto(window: webview.Window, count: int) -> None:
 
     def run() -> None:
         time.sleep(1.5)
+        done = 0
         for index in range(count):
             logger.info("auto draw {}/{}", index + 1, count)
             window.evaluate_js("window.clickStart && window.clickStart()")
             time.sleep(0.7)   # 让手动停模式真的转起来再停
+            # 手动模式：等 spinning 真的起来再点停。只判断 spinning 不够——
+            # draw() 还没返回时它是 false 而 starting 是 true，提前退出会让
+            # 滚轮转起来后没人管，一直转到超时。
+            for _ in range(40):
+                state = _read_state(window)
+                if state is None or not state.starting:
+                    break
+                time.sleep(0.1)
             for _ in range(12):
-                state = window.evaluate_js("window.__state ? window.__state() : null")
-                if not isinstance(state, dict) or not state.get("spinning"):
+                state = _read_state(window)
+                if state is None or not state.spinning:
                     break
                 window.evaluate_js("window.clickStop && window.clickStop()")
                 time.sleep(0.12)
             # 自动模式 3.0s 起自停、依次错开；最多 9 台约 8s，留一点余量
-            _wait_idle(window, timeout=12.0)
+            if _wait_idle(window, timeout=12.0):
+                done += 1
+            else:
+                logger.error("auto draw {}/{} timed out; stopping loop", index + 1, count)
+                break
             time.sleep(0.4)   # 等收尾的状态刷新与 HUD 落定
-        state = window.evaluate_js("window.__state ? window.__state() : null")
-        logger.info("auto final state: {}", state)
+        state = _read_state(window)
+        logger.info("auto done {}/{} final={}", done, count, state)
 
     thread = threading.Thread(target=run, name="auto-draw", daemon=True)
     thread.start()

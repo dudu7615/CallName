@@ -30,6 +30,26 @@ from callname.schemas import (
 )
 
 
+def _as_int(value: object) -> int | None:
+    """把桥上传来的值转成整数；小数（3.7）与非数字一律视为非法。
+
+    `int(3.7)` 会静默变成 3，调用方以为抽了 3.7 个人却只看到 3 个，
+    设置也会「保存成功但存的值不一样」。宁可报输入错误。
+    """
+    if isinstance(value, bool):     # bool 是 int 的子类，True 不应被当成 1
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
 def _import_mode(raw: str) -> ImportMode:
     """把桥上传来的字符串转成枚举；非法值交给 DbError 统一兜底。"""
     try:
@@ -66,10 +86,9 @@ class MainApi:
     def draw(self, count: int = 1) -> dict[str, object]:
         """count = 本次要抽几人（台数）；非法值或越界一律夹回合法区间。"""
         try:
-            try:
-                wanted = int(count)
-            except (TypeError, ValueError):
-                wanted = 1
+            wanted = _as_int(count)
+            if wanted is None:
+                return _dump(fail("BAD_COUNT", "抽签人数必须是整数"))
             return _dump(self._session.draw_many(wanted))
         except Exception as exc:  # pragma: no cover
             logger.exception("draw failed")
@@ -112,9 +131,8 @@ class MainApi:
     def set_draw_slots(self, slots: int) -> dict[str, object]:
         """slots = 台数上限，0 表示按窗口自动；越界在 db 层夹到 0~9。"""
         try:
-            try:
-                wanted = int(slots)
-            except (TypeError, ValueError):
+            wanted = _as_int(slots)
+            if wanted is None:
                 return _dump(fail("BAD_SLOTS", "台数必须是 0~9 的整数"))
             self._db.set_draw_slots(wanted)
         except Exception as exc:  # pragma: no cover
