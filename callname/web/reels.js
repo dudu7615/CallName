@@ -68,6 +68,8 @@ export class ReelBoard {
     /** @type {number} 当前窗口+名单能放下的台数上限（relayout 里更新） */
     this.capacity = MAX_SLOTS;
     this.spinning = false;
+    /** 开奖请求已发出、结果还没回来；此时绝不能重建台位 */
+    this.starting = false;
     this.layoutDirty = false;
     /** @type {(() => void) | null} */
     this._onRebuilt = null;
@@ -131,7 +133,8 @@ export class ReelBoard {
             || slots > best.slots
             || (slots === best.slots && item > best.item)
           ) {
-            best = { cols, rows, item: Math.floor(item), slots };
+            // 至少 1px：Math.floor 在极端窄窗口下可能得到 0，那会让整台滚轮隐形
+            best = { cols, rows, item: Math.max(1, Math.floor(item)), slots };
           }
         }
       }
@@ -189,8 +192,9 @@ export class ReelBoard {
     const cellW = (width - LANE_GAP * (cols - 1)) / cols;
     const cellH = (height - LANE_GAP * (rows - 1)) / rows;
     if (cellW <= 0 || cellH <= 0) return Math.max(ITEM_FLOOR, best.item);
-    return Math.floor(
-      Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD)),
+    return Math.max(
+      1,
+      Math.floor(Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD))),
     );
   }
 
@@ -221,13 +225,19 @@ export class ReelBoard {
       this.reels.push(new Reel(clip, strip, this.hooks));
     }
     this.spinning = false;
+    this.starting = false;
   }
 
-  /** @private resize 去抖；旋转中延后到空闲。 */
+  /**
+   * @private resize 去抖；旋转中、或开奖请求还没回来时都延后。
+   *
+   * `starting` 也要等：`main.js` 在 draw() 之前就按旧布局取好了台数，
+   * 此时重建会让返回的结果多出几台，那些中奖者只在库里有记录、界面看不到。
+   */
   _scheduleLayout() {
     window.clearTimeout(this._resizeTimer);
     this._resizeTimer = window.setTimeout(() => {
-      if (this.spinning) {
+      if (this.spinning || this.starting) {
         this.layoutDirty = true;
         return;
       }

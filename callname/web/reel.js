@@ -18,6 +18,10 @@ const MANUAL_REPEATS = 4;       // 周期重复份数，要覆盖停止时可能
 const MANUAL_CELL_MS = 26;      // 匀速阶段每格耗时
 const MANUAL_TICK_EVERY = 3;    // 手动停模式每跨几格响一次（约 13 次/秒）
 
+// 假名池为空时的占位（名单剩 1 人、且要抽的就是他）。绝不能退化成赢家名字，
+// 否则转动中就把结果亮出来了。用固定宽度的符号，视觉上仍是「在转」。
+const EMPTY_DECOY = '···';
+
 /** @typedef {{ id: number, name: string, weight: number }} Winner */
 /** @typedef {{ onTick?: (() => void) | null, onFinish?: (() => void) | null }} ReelHooks */
 
@@ -233,7 +237,7 @@ export class Reel {
    */
   startInfinite(decoys, winner) {
     this._cancelLoop();
-    const pool = decoys.length ? decoys : [winner.name];
+    const pool = decoys.length ? decoys : [EMPTY_DECOY];
     const total = MANUAL_PATTERN * MANUAL_REPEATS;
     const frag = document.createDocumentFragment();
     for (let index = 0; index < total; index += 1) {
@@ -403,11 +407,12 @@ export class Reel {
     this._probeRaf = 0;
   }
 
-  /** @private */
+  /** @private 空池时用占位符，避免 `pool.length === 0` 得到 undefined 格。 */
   _pick(pool, count) {
+    const source = pool.length ? pool : [EMPTY_DECOY];
     const list = [];
     for (let index = 0; index < count; index += 1) {
-      list.push(pool[index % pool.length]);
+      list.push(source[index % source.length]);
     }
     return list;
   }

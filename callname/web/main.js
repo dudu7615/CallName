@@ -258,6 +258,7 @@ async function doDraw() {
   state.busy = true;
   syncButton();
   let settled = false;
+  board.starting = true;   // await 期间禁止 resize 重建台位
   try {
     const count = board.layout.slots;
     const result = await unwrap(window.pywebview.api.draw(count));
@@ -269,10 +270,12 @@ async function doDraw() {
       showToast(`本轮已抽完，已自动进入第 ${result.cycle} 轮`);
     }
     state.busy = false;
+    board.starting = false;
     syncButton();
     await refreshStatus({ keepResult: true });
   } catch (error) {
     state.busy = false;
+    board.starting = false;
     syncButton();
     if (error instanceof ApiFailure && error.code === 'EMPTY_ROSTER') {
       showToast(error.message, 4000, true);
@@ -290,6 +293,7 @@ async function doDraw() {
 async function startManual() {
   if (state.starting || state.spinning) return;
   state.starting = true;   // 同步置位，防双击；busy 保持 false，轮询继续
+  board.starting = true;   // await 期间禁止 resize 重建台位
   pendingAutoReset = null;
   syncButton();
   try {
@@ -298,6 +302,7 @@ async function startManual() {
     state.idle = false;
     state.lastWinners = result.slots.map((slot) => slot.name);
     if (result.auto_reset) pendingAutoReset = result.cycle;
+    board.starting = false;
     const started = board.startAll(result.slots);
     if (started === 0) {
       // prefers-reduced-motion / 没有可转的台：直接收尾
@@ -316,6 +321,7 @@ async function startManual() {
     await refreshStatus({ force: true, keepResult: true }).catch(() => {});   // 立刻刷新 HUD
   } catch (error) {
     state.starting = false;
+    board.starting = false;
     state.spinning = false;
     state.pendingStops = 0;
     pendingAutoReset = null;
@@ -411,13 +417,16 @@ async function doToggleSound() {
   }
 }
 
+/** 串行保存队列：上一次保存（无论成败）结束后才发下一次。 */
+let slotSaveChain = Promise.resolve();
+
 /**
  * 台数步进：本地状态与 board 先同步（读数和布局立即响应），
  * 保存失败才回滚。自动模式抽签期间 busy 已禁用按钮，走到这里的只有手动停。
  */
-async function setDrawSlots(next) {
+function setDrawSlots(next) {
   const wanted = Math.max(0, Math.min(next, 9));
-  const previous = state.drawSlots;   // 保存失败时回滚到「读数」对应的值
+  const previous = state.drawSlots;
   if (wanted === previous) return;
   state.drawSlots = wanted;
   board.setUserSlots(wanted);
@@ -428,13 +437,30 @@ async function setDrawSlots(next) {
   }
   // 重排之后再刷新读数：禁用态依赖重排后的 board.layout
   syncSlotStepper();
+  // 连续点击会并发发请求，后发的可能先落库；串行化保证库里的值是最后一次选择。
+  slotSaveChain = slotSaveChain
+    .then(() => saveDrawSlots(wanted, previous))
+    .catch(() => {});
+}
+
+/**
+ * 保存一次台数。失败时只有「这个值仍是当前选择」才回滚——用户已经又点了
+ * 几下的话，回滚会把更新的选择一起抹掉，反而和界面不一致。
+ */
+async function saveDrawSlots(wanted, previous) {
   try {
     await unwrap(window.pywebview.api.set_draw_slots(wanted));
   } catch (error) {
-    state.drawSlots = previous;
-    board.setUserSlots(previous);
-    applyPendingLayout();
-    syncSlotStepper();
+    if (state.drawSlots === wanted) {
+      state.drawSlots = previous;
+      board.setUserSlots(previous);
+      if (state.spinning || state.starting) {
+        board.layoutDirty = true;   // 正在转：别为了回滚停掉动画
+      } else {
+        applyPendingLayout();
+      }
+      syncSlotStepper();
+    }
     showToast(`无法保存台数设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
   }
 }
@@ -522,6 +548,8 @@ window.clickStart = () => { void doPrimary(); };
 window.clickStop = () => {
   if (state.manual && state.spinning) void stopManual();
 };
+// 字段与 Python 侧 schemas.AutoState 一一对应；--auto 用 model_validate 校验，
+// 少字段或多写错字会直接报错，所以增删字段时两边一起改。
 window.__state = () => ({
   busy: state.busy,
   idle: state.idle,
