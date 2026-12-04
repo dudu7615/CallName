@@ -18,10 +18,26 @@ from callname.api import MainApi, ManageApi
 from callname.db import Database
 from callname.draw import DrawSession
 from callname.paths import APP_DIR, DB_PATH, ICON, LOG_PATH, WEB_DIR
-from callname.schemas import AutoState
+from callname.schemas import AutoState, Theme
 
 # 与 style.css 的 --bg 一致：窗口创建时就用它，避免启动白闪。
-BOARD_BG = "#070d18"
+# 两套主题各一个，由数据库里的设置决定；改 --bg 时必须同步这里。
+BOARD_BG_DARK = "#070d18"
+BOARD_BG_LIGHT = "#f3efe6"
+
+
+def _board_bg(db: Database) -> str:
+    """窗口底色跟着已保存的主题走，否则亮色主题启动时会先闪一下深色。"""
+    return BOARD_BG_LIGHT if db.get_theme() is Theme.LIGHT else BOARD_BG_DARK
+
+
+def _page_url(db: Database, page: str) -> str:
+    """拼上 #theme= 让页面在首帧前就套好主题（见 web/theme-boot.js）。
+
+    pywebview 的 _resolve_url 走 urljoin，fragment 会原样保留到最终 URL；
+    静态服务器只用 split('#')[0] 算根目录，不受影响。
+    """
+    return f"{WEB_DIR / page}#theme={db.get_theme().value}"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -150,12 +166,12 @@ def _open_main(db: Database, *, debug: bool, auto: int) -> int:
     api = MainApi(session=session, db=db)
     window = webview.create_window(
         "点名",
-        url=str(WEB_DIR / "index.html"),
+        url=_page_url(db, "index.html"),
         js_api=api,
         width=1280,
         height=760,
         min_size=(900, 600),
-        background_color=BOARD_BG,
+        background_color=_board_bg(db),
     )
     handle = _require_window(window)
     api.attach(handle)
@@ -169,12 +185,12 @@ def _open_manage(db: Database, *, debug: bool) -> int:
     api = ManageApi(db=db)
     window = webview.create_window(
         "名单管理",
-        url=str(WEB_DIR / "manage.html"),
+        url=_page_url(db, "manage.html"),
         js_api=api,
         width=1100,
         height=760,
         min_size=(860, 560),
-        background_color=BOARD_BG,
+        background_color=_board_bg(db),
     )
     api.attach(_require_window(window))
     webview.start(gui=_gui_backend(), debug=debug, http_server=True, icon=str(ICON))

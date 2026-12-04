@@ -11,6 +11,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class Theme(StrEnum):
+    """界面亮暗主题；两个窗口共用。"""
+
+    DARK = "dark"
+    LIGHT = "light"
+
+
 class ApiError(BaseModel):
     """统一错误信封。code 是稳定 ASCII 键，message 是直接展示的中文。"""
 
@@ -89,6 +96,7 @@ class AutoState(BaseModel):
     starting: bool = Field(description="手动模式下抽签请求尚未返回")
     spinning: bool = Field(description="手动模式下滚轮仍在转")
     sound: bool = Field(description="音效开关")
+    theme: Theme = Field(description="当前亮暗主题")
     sound_ready: bool = Field(description="AudioContext 是否已解锁")
     sound_error: str | None = Field(default=None, description="音效初始化失败原因")
     ticks: int = Field(description="tick 回调原始次数")
@@ -134,6 +142,7 @@ class SettingsResult(BaseModel):
         default=0,
         description="台数上限：0 = 自动（按窗口最多 9 台），1~9 = 固定台数",
     )
+    theme: Theme = Field(default=Theme.DARK, description="界面亮暗主题，两个窗口共用")
 
 
 class PersonItem(BaseModel):

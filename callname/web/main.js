@@ -39,6 +39,8 @@ const state = {
   drawSlots: 0,
   /** @type {string[]} 最近一批结果，布局重建后按原位摆回 */
   lastWinners: [],
+  /** @type {'dark' | 'light'} 已保存的主题；首帧由 URL fragment 决定 */
+  theme: 'dark',
 };
 
 const sfx = new Sfx();
@@ -68,6 +70,9 @@ board.onRebuilt(() => {
 const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('start'));
 const startLabel = /** @type {HTMLElement} */ (document.getElementById('start-label'));
 const modeBtn = /** @type {HTMLButtonElement} */ (document.getElementById('mode'));
+const themeBtn = /** @type {HTMLButtonElement} */ (document.getElementById('theme'));
+const themeDarkIcon = /** @type {SVGElement} */ (document.getElementById('theme-dark'));
+const themeLightIcon = /** @type {SVGElement} */ (document.getElementById('theme-light'));
 const soundBtn = /** @type {HTMLButtonElement} */ (document.getElementById('sound'));
 const soundOnIcon = /** @type {SVGElement} */ (document.getElementById('sound-on'));
 const soundOffIcon = /** @type {SVGElement} */ (document.getElementById('sound-off'));
@@ -177,6 +182,21 @@ function syncSoundButton() {
   soundBtn.classList.toggle('is-off', !on);
   soundOnIcon.style.display = on ? '' : 'none';
   soundOffIcon.style.display = on ? 'none' : '';
+}
+
+/**
+ * 切换主题。页面首帧用的是 URL fragment 里的主题（见 theme-boot.js），
+ * 这里负责点击后的实际切换；图标显示「点一下会切到哪」而不是当前状态。
+ * @param {'dark' | 'light'} theme
+ */
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  themeBtn.setAttribute('aria-pressed', String(light));
+  themeBtn.title = light ? '主题：亮色（点击切换深色）' : '主题：深色（点击切换亮色）';
+  // 显示的是「切换目标」：当前亮色时给月亮（点它回深色）
+  themeDarkIcon.style.display = light ? '' : 'none';
+  themeLightIcon.style.display = light ? 'none' : '';
 }
 
 /** 切换模式开关的视觉与状态；调用方负责持久化。 */
@@ -417,6 +437,20 @@ async function doToggleSound() {
   }
 }
 
+async function doToggleTheme() {
+  const next = state.theme === 'light' ? 'dark' : 'light';
+  const previous = state.theme;
+  state.theme = next;
+  applyTheme(next);   // 乐观切换
+  try {
+    await unwrap(window.pywebview.api.set_theme(next));
+  } catch (error) {
+    state.theme = previous;
+    applyTheme(previous);
+    showToast(`无法保存主题设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+  }
+}
+
 /** 串行保存队列：上一次保存（无论成败）结束后才发下一次。 */
 let slotSaveChain = Promise.resolve();
 
@@ -494,6 +528,7 @@ function bindEvents() {
   startBtn.addEventListener('click', () => { void doPrimary(); });
   modeBtn.addEventListener('click', () => { void doToggleMode(); });
   soundBtn.addEventListener('click', () => { void doToggleSound(); });
+  themeBtn.addEventListener('click', () => { void doToggleTheme(); });
   resetBtn.addEventListener('click', () => { void doReset(); });
   manageBtn.addEventListener('click', () => { void doOpenManage(); });
   slotsMinus.addEventListener('click', () => { void setDrawSlots(nextSlotValue(-1)); });
@@ -522,6 +557,9 @@ async function boot() {
     applyMode(settings.draw_mode === 'manual');
     sfx.setEnabled(settings.sound_enabled !== false);
     syncSoundButton();
+    // 首帧主题来自 URL fragment；这里以库里的值为准（例如用户手工改库后重启）
+    state.theme = settings.theme === 'light' ? 'light' : 'dark';
+    applyTheme(state.theme);
     // 台数要在首次布局之前生效，否则会先按自动排一遍再闪一下
     state.drawSlots = Number.isInteger(settings.draw_slots) ? settings.draw_slots : 0;
     board.setUserSlots(state.drawSlots);
@@ -557,6 +595,7 @@ window.__state = () => ({
   starting: state.starting,
   spinning: state.spinning,
   sound: sfx.enabled,
+  theme: state.theme,
   sound_ready: sfx.ready,
   sound_error: sfx.failed,
   ticks: tickTotal,

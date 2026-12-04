@@ -32,7 +32,33 @@
   --gold-bright: #ffd782;
   --gold-soft: rgba(255, 194, 75, .14);
   --gold-line: rgba(255, 194, 75, .45);
+  /* 金色文字单独一档：亮色主题下 --gold 在浅底上看不清，必须压暗 */
+  --gold-text: var(--gold-bright);
   --danger: #ff7a6b;
+  --danger-bright: #ff9a8d;
+
+  /* 背板：中心暖光 / 细网格 / 顶部提亮 */
+  --backdrop-glow: rgba(255, 194, 75, .07);
+  --backdrop-grid: rgba(150, 183, 222, .045);
+  --backdrop-top: #0c1524;
+
+  /* 滚轮与面板的材质色（两套主题不同，别在别处写死） */
+  --clip-sheen: rgba(255, 255, 255, .025);
+  --clip-top-sheen: rgba(255, 255, 255, .04);
+  --shadow-deep: rgba(0, 0, 0, .8);
+  --shadow-deeper: rgba(0, 0, 0, .85);
+  --cell-ink: rgba(242, 231, 213, .34);
+  --fade-clear: rgba(13, 23, 38, 0);
+  --track: rgba(150, 183, 222, .13);
+  --hover-wash: rgba(255, 255, 255, .02);
+  --hover-wash-strong: rgba(255, 255, 255, .05);
+  --scrim: rgba(4, 8, 15, .72);
+  --scrim-soft: rgba(0, 0, 0, .18);
+  --scrim-softer: rgba(0, 0, 0, .16);
+  --scrim-deep: rgba(0, 0, 0, .2);
+  --thead-bg: #101b2b;
+  --toast-bg: rgba(13, 23, 38, .96);
+  --on-gold: #23180a;
 
   /* 形状 */
   --radius: 18px;
@@ -43,6 +69,57 @@
 
   /* 让原生表单控件（复选框、数字框、滚动条）跟随深色主题 */
   color-scheme: dark;
+}
+
+/* 亮色主题：只覆写受影响的令牌，组件规则一行都不用动。
+   对比度已核：--gold-text/--ink-soft 在 --panel 上均 ≥5，--ink 约 15。 */
+:root[data-theme="light"] {
+  --bg: #f3efe6;
+  --bg-deep: #e9e3d6;
+  --panel: #fffcf6;
+  --panel-raise: #ffffff;
+  --line: rgba(60, 72, 92, .16);
+  --line-strong: rgba(60, 72, 92, .3);
+
+  --ink: #20242c;
+  --ink-soft: #5b6472;
+  --ink-dim: #7c8592;
+
+  --gold-soft: rgba(180, 118, 0, .12);
+  --gold-line: rgba(180, 118, 0, .45);
+  --gold-text: #8a5a00;
+
+  /* 亮底上的危险色要压深，否则 #23180a 的文字在浅橙底上看不清 */
+  --danger: #c24a3a;
+  --danger-bright: #e06655;
+
+  --backdrop-glow: rgba(194, 138, 20, .1);
+  --backdrop-grid: rgba(60, 72, 92, .05);
+  --backdrop-top: #fbf8f1;
+
+  /* 亮底上的金色压暗一档；按钮渐变本身不动，否则白字/深字都要重配 */
+  --gold: #c98400;
+  --gold-bright: #e0a019;
+
+  /* 浅底上再加一层白色高光几乎没有效果，改成暖褐的一点点提亮 */
+  --clip-sheen: rgba(255, 255, 255, .55);
+  --clip-top-sheen: rgba(255, 255, 255, .85);
+  --shadow-deep: rgba(48, 40, 24, .16);
+  --shadow-deeper: rgba(48, 40, 24, .2);
+  --cell-ink: rgba(32, 36, 44, .56);
+  --fade-clear: rgba(255, 252, 246, 0);
+  --track: rgba(60, 72, 92, .12);
+  --hover-wash: rgba(60, 72, 92, .04);
+  --hover-wash-strong: rgba(60, 72, 92, .08);
+  --scrim: rgba(40, 44, 52, .4);
+  --scrim-soft: rgba(60, 72, 92, .06);
+  --scrim-softer: rgba(60, 72, 92, .05);
+  --scrim-deep: rgba(60, 72, 92, .06);
+  --thead-bg: #f5f1e8;
+  --toast-bg: rgba(255, 252, 246, .97);
+  --on-gold: #23180a;
+
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -64,10 +141,10 @@ html, body {
   inset: 0;
   z-index: -1;
   background:
-    radial-gradient(120% 80% at 50% 38%, rgba(255, 194, 75, .07), transparent 62%),
-    repeating-linear-gradient(0deg, transparent 0 47px, rgba(150, 183, 222, .045) 47px 48px),
-    repeating-linear-gradient(90deg, transparent 0 47px, rgba(150, 183, 222, .045) 47px 48px),
-    radial-gradient(140% 110% at 50% 0%, #0c1524 0%, var(--bg) 46%, var(--bg-deep) 100%);
+    radial-gradient(120% 80% at 50% 38%, var(--backdrop-glow), transparent 62%),
+    repeating-linear-gradient(0deg, transparent 0 47px, var(--backdrop-grid) 47px 48px),
+    repeating-linear-gradient(90deg, transparent 0 47px, var(--backdrop-grid) 47px 48px),
+    radial-gradient(140% 110% at 50% 0%, var(--backdrop-top) 0%, var(--bg) 46%, var(--bg-deep) 100%);
 }
 
 /* ---------- 按钮 ---------- */
@@ -90,7 +167,7 @@ html, body {
 
 .btn-primary {
   background: linear-gradient(180deg, var(--gold-bright), var(--gold));
-  color: #23180a;
+  color: var(--on-gold);
   box-shadow: 0 8px 26px rgba(255, 194, 75, .22), inset 0 1px 0 rgba(255, 255, 255, .5);
 }
 .btn-primary:hover:not(:disabled) {
@@ -122,7 +199,7 @@ html, body {
   justify-content: center;
 }
 .btn-icon:hover:not(:disabled) {
-  color: var(--gold);
+  color: var(--gold-text);
   border-color: var(--gold-line);
   background: var(--gold-soft);
 }
@@ -145,7 +222,7 @@ kbd {
   padding: 2px 7px;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, .04);
+  background: var(--hover-wash-strong);
   color: var(--ink-soft);
 }
 
@@ -176,7 +253,7 @@ kbd {
   background: var(--gold);
   box-shadow: 0 0 10px rgba(255, 194, 75, .7);
 }
-.toast.is-error { color: #ffb4aa; }
+.toast.is-error { color: var(--danger); }
 .toast.is-error.show::before {
   background: var(--danger);
   box-shadow: 0 0 10px rgba(255, 122, 107, .7);

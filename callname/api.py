@@ -25,6 +25,7 @@ from callname.schemas import (
     LaunchResult,
     PersonPatch,
     SettingsResult,
+    Theme,
     fail,
     ok,
 )
@@ -146,7 +147,21 @@ class MainApi:
             draw_mode=self._db.get_draw_mode(),
             sound_enabled=self._db.get_sound_enabled(),
             draw_slots=self._db.get_draw_slots(),
+            theme=self._db.get_theme(),
         )
+
+    def set_theme(self, theme: str) -> dict[str, object]:
+        """theme = dark | light；非法值回 BAD_THEME 且不落库。"""
+        try:
+            parsed = Theme(theme)
+        except ValueError:
+            return _dump(fail("BAD_THEME", "主题只能是 dark 或 light"))
+        try:
+            self._db.set_theme(parsed)
+        except Exception as exc:  # pragma: no cover
+            logger.exception("set_theme failed")
+            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
+        return _dump(ok(self._settings()))
 
     def open_manage(self) -> dict[str, object]:
         try:

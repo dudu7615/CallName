@@ -1,0 +1,49 @@
+/*
+ * 台位配色：每台一个色相，父元素把 --lane-hue 下发到 .reel 上。
+ *
+ * 用纯 CSS 的 :nth-child 而不是让 JS 逐个设变量：这样配色在样式表里声明一次，
+ * 重建台位（窗口缩放、名单人数变化）时不会漏掉或错位，JS 也少一份状态。
+ *
+ * 变量定义在 .reel 上而不是 .stage 上：.reel 是 .band / .cell.win /
+ * .reel-notch 的共同祖先，CSS 自定义属性会在子元素上继承到这里。
+ *
+ * 注意：.reel 不能加 padding/border —— 滚轮几何全部靠实测，盒模型一改，
+ * 赢家就会偏离高亮带中心。
+ */
+
+.reel:nth-child(9n + 1) { --lane-hue: 38; }   /* 金 */
+.reel:nth-child(9n + 2) { --lane-hue: 12; }   /* 橙红 */
+.reel:nth-child(9n + 3) { --lane-hue: 342; }  /* 玫红 */
+.reel:nth-child(9n + 4) { --lane-hue: 300; }  /* 品红 */
+.reel:nth-child(9n + 5) { --lane-hue: 262; }  /* 紫 */
+.reel:nth-child(9n + 6) { --lane-hue: 200; }  /* 蓝 */
+.reel:nth-child(9n + 7) { --lane-hue: 172; }  /* 青 */
+.reel:nth-child(9n + 8) { --lane-hue: 140; }  /* 绿 */
+.reel:nth-child(9n + 9) { --lane-hue: 96; }   /* 黄绿 */
+
+.reel {
+  /* 深色主题：高亮度 + 低饱和地铺开，彩色但不刺眼 */
+  --lane: hsl(var(--lane-hue, 38) 85% 62%);
+  --lane-bright: hsl(var(--lane-hue, 38) 95% 74%);
+  --lane-soft: hsl(var(--lane-hue, 38) 85% 62% / .16);
+  --lane-faint: hsl(var(--lane-hue, 38) 85% 62% / .03);
+  --lane-line: hsl(var(--lane-hue, 38) 85% 62% / .45);
+  --lane-glow: hsl(var(--lane-hue, 38) 85% 62% / .06);
+  --lane-halo: hsl(var(--lane-hue, 38) 95% 74% / .55);
+  --lane-halo-soft: hsl(var(--lane-hue, 38) 95% 74% / .25);
+  --lane-stroke: hsl(var(--lane-hue, 38) 95% 80% / .9);
+}
+
+/* 亮色主题：同样 9 个色相压到 32% 亮度，最差的青绿仍有 4.4:1 对比度。
+   文字再压到 26%，避免在浅底上发灰。 */
+:root[data-theme="light"] .reel {
+  --lane: hsl(var(--lane-hue, 38) 72% 32%);
+  --lane-bright: hsl(var(--lane-hue, 38) 78% 26%);
+  --lane-soft: hsl(var(--lane-hue, 38) 72% 32% / .12);
+  --lane-faint: hsl(var(--lane-hue, 38) 72% 32% / .03);
+  --lane-line: hsl(var(--lane-hue, 38) 72% 32% / .5);
+  --lane-glow: hsl(var(--lane-hue, 38) 72% 32% / .05);
+  --lane-halo: hsl(var(--lane-hue, 38) 78% 26% / .3);
+  --lane-halo-soft: hsl(var(--lane-hue, 38) 78% 26% / .14);
+  --lane-stroke: hsl(var(--lane-hue, 38) 78% 22% / .85);
+}

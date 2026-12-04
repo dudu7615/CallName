@@ -87,6 +87,7 @@ def test_main_settings_roundtrip(db: Database) -> None:
         "draw_mode": "auto",
         "sound_enabled": True,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
     saved = _assert_json(api.set_draw_mode("manual"))
@@ -95,11 +96,13 @@ def test_main_settings_roundtrip(db: Database) -> None:
         "draw_mode": "manual",
         "sound_enabled": True,
         "draw_slots": 0,
+        "theme": "dark",
     }
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "manual",
         "sound_enabled": True,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
     bad = _assert_json(api.set_draw_mode("sometimes"))
@@ -109,6 +112,7 @@ def test_main_settings_roundtrip(db: Database) -> None:
         "draw_mode": "manual",
         "sound_enabled": True,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
 
@@ -119,6 +123,7 @@ def test_main_sound_toggle_roundtrip(db: Database) -> None:
         "draw_mode": "auto",
         "sound_enabled": True,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
     muted = _assert_json(api.set_sound_enabled(False))
@@ -127,11 +132,13 @@ def test_main_sound_toggle_roundtrip(db: Database) -> None:
         "draw_mode": "auto",
         "sound_enabled": False,
         "draw_slots": 0,
+        "theme": "dark",
     }
     assert _assert_json(api.get_settings())["data"] == {
         "draw_mode": "auto",
         "sound_enabled": False,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
     # 切模式不能把静音状态带回去
@@ -140,6 +147,7 @@ def test_main_sound_toggle_roundtrip(db: Database) -> None:
         "draw_mode": "manual",
         "sound_enabled": False,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
     unmuted = _assert_json(api.set_sound_enabled(True))
@@ -147,6 +155,7 @@ def test_main_sound_toggle_roundtrip(db: Database) -> None:
         "draw_mode": "manual",
         "sound_enabled": True,
         "draw_slots": 0,
+        "theme": "dark",
     }
 
 
@@ -178,11 +187,42 @@ def test_draw_slots_setting_roundtrip(db: Database) -> None:
         "draw_mode": "manual",
         "sound_enabled": False,
         "draw_slots": 3,
+        "theme": "dark",
     }
 
     # 手改库塞进脏值：回落到自动而不是崩在启动
     db.set_meta("draw_slots", "oops")
     assert _assert_json(api.get_settings())["data"]["draw_slots"] == 0  # type: ignore[index]
+
+
+def test_theme_setting_roundtrip(db: Database) -> None:
+    """亮暗主题与其它设置一样走 meta 表；非法值回 BAD_THEME 且不落库。"""
+    api = MainApi(session=DrawSession(db), db=db)
+    assert _assert_json(api.get_settings())["data"]["theme"] == "dark"  # type: ignore[index]
+
+    saved = _assert_json(api.set_theme("light"))
+    assert saved["ok"] is True
+    assert saved["data"] == {
+        "draw_mode": "auto",
+        "sound_enabled": True,
+        "draw_slots": 0,
+        "theme": "light",
+    }
+    assert _assert_json(api.get_settings())["data"]["theme"] == "light"  # type: ignore[index]
+
+    # 切主题不能把别的设置带回去
+    _assert_json(api.set_sound_enabled(False))
+    assert _assert_json(api.get_settings())["data"] == {
+        "draw_mode": "auto",
+        "sound_enabled": False,
+        "draw_slots": 0,
+        "theme": "light",
+    }
+
+    bad = _assert_json(api.set_theme("sepia"))
+    assert bad["ok"] is False
+    assert bad["error"]["code"] == "BAD_THEME"  # type: ignore[index]
+    assert _assert_json(api.get_settings())["data"]["theme"] == "light"  # type: ignore[index]
 
 
 def test_manage_crud_envelopes(manage_api: ManageApi) -> None:

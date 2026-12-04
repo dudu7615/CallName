@@ -63,7 +63,7 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.hud-remaining .hud-value { color: var(--gold); }
+.hud-remaining .hud-value { color: var(--gold-text); }
 
 .hud-progress {
   display: flex;
@@ -76,7 +76,7 @@
   flex: 1;
   height: 6px;
   border-radius: var(--pill);
-  background: rgba(150, 183, 222, .13);
+  background: var(--track);
   overflow: hidden;
 }
 
@@ -84,7 +84,7 @@
   height: 100%;
   width: 0;
   border-radius: var(--pill);
-  background: linear-gradient(90deg, rgba(255, 194, 75, .55), var(--gold));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--gold) 55%, transparent), var(--gold));
   box-shadow: 0 0 14px rgba(255, 194, 75, .45);
   transition: width .45s cubic-bezier(.2, .8, .2, 1);
 }
@@ -118,17 +118,6 @@
   width: 100%;
   min-width: 0;
   align-self: center;
-  /* 台位强调色：色相由 reels.js 按台位写进 --lane-hue，这里只负责派生。
-     并排时每台一眼可辨；亮色主题在 style.css 里覆盖亮度。 */
-  --lane: hsl(var(--lane-hue, 38) 85% 62%);
-  --lane-bright: hsl(var(--lane-hue, 38) 95% 74%);
-  --lane-soft: hsl(var(--lane-hue, 38) 85% 62% / .16);
-  --lane-faint: hsl(var(--lane-hue, 38) 85% 62% / .03);
-  --lane-line: hsl(var(--lane-hue, 38) 85% 62% / .45);
-  --lane-glow: hsl(var(--lane-hue, 38) 85% 62% / .06);
-  --lane-halo: hsl(var(--lane-hue, 38) 95% 74% / .55);
-  --lane-halo-soft: hsl(var(--lane-hue, 38) 95% 74% / .25);
-  --lane-stroke: hsl(var(--lane-hue, 38) 95% 80% / .9);
 }
 
 /* 本批不够抽时的空位：保留格子但压暗，避免布局跳动 */
@@ -142,13 +131,13 @@
   overflow: hidden;
   border-radius: var(--radius);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, .025), transparent 30%),
+    linear-gradient(180deg, var(--clip-sheen), transparent 30%),
     var(--panel);
   border: 1px solid var(--line);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .04),
-    inset 0 40px 60px -40px rgba(0, 0, 0, .8),
-    0 28px 60px -24px rgba(0, 0, 0, .85);
+    inset 0 1px 0 var(--clip-top-sheen),
+    inset 0 40px 60px -40px var(--shadow-deep),
+    0 28px 60px -24px var(--shadow-deeper);
 }
 
 /* 高亮带：台位色上下双线 + 中心暖光。
@@ -187,7 +176,7 @@
   line-height: 1;
   letter-spacing: .02em;
   white-space: nowrap;
-  color: rgba(242, 231, 213, .34);
+  color: var(--cell-ink);
   /* 停稳后点亮时金色缓慢渗入，而不是硬切 */
   transition: color .5s ease, text-shadow .5s ease;
 }
@@ -207,8 +196,8 @@
   background: linear-gradient(
     to bottom,
     var(--panel) 0%,
-    rgba(13, 23, 38, 0) 20%,
-    rgba(13, 23, 38, 0) 80%,
+    var(--fade-clear) 20%,
+    var(--fade-clear) 80%,
     var(--panel) 100%
   );
 }
@@ -227,8 +216,7 @@
 .reel-notch-top { left: -1px; margin-top: calc(var(--item) / -2 - 1px); }
 .reel-notch-bottom { right: -1px; margin-top: calc(var(--item) / 2 - 1px); }
 
-/* 换内容时的“机器咬合”感 */
-.clip.is-kicking { animation: kick 120ms ease-out; }
+/* 换内容时的“机器咬合”感 */.clip.is-kicking { animation: kick 120ms ease-out; }
 @keyframes kick {
   0% { transform: scale(1); }
   50% { transform: scale(.994); }
@@ -257,7 +245,7 @@
   height: 44px;
   border-radius: var(--pill);
   border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, .02);
+  background: var(--hover-wash);
   padding: 0 4px;
 }
 .stepper-btn {
@@ -278,7 +266,7 @@
   transition: color .16s ease, background-color .16s ease;
 }
 .stepper-btn:hover:not(:disabled) {
-  color: var(--gold);
+  color: var(--gold-text);
   background: var(--gold-soft);
 }
 .stepper-btn:disabled { opacity: .3; cursor: not-allowed; }
@@ -306,13 +294,18 @@
   background: rgba(35, 24, 10, .09);
   color: rgba(35, 24, 10, .62);
 }
-/* 手动停模式下「停」用危险色，和「开始」的金色一眼分开 */
+
+/* 手动停模式下「停」用危险色，和「开始」的金色一眼分开。
+   亮色主题里 --danger 偏浅，深色文字压不住，所以在 style.css 覆写了
+   --danger / --danger-bright，这里只引用令牌。 */
 .btn-primary.is-stop {
-  background: linear-gradient(180deg, #ff9a8d, var(--danger));
-  box-shadow: 0 8px 26px rgba(255, 122, 107, .24), inset 0 1px 0 rgba(255, 255, 255, .42);
+  background: linear-gradient(180deg, var(--danger-bright), var(--danger));
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--danger) 24%, transparent),
+              inset 0 1px 0 rgba(255, 255, 255, .42);
 }
 .btn-primary.is-stop:hover:not(:disabled) {
-  box-shadow: 0 10px 32px rgba(255, 122, 107, .36), inset 0 1px 0 rgba(255, 255, 255, .5);
+  box-shadow: 0 10px 32px color-mix(in srgb, var(--danger) 36%, transparent),
+              inset 0 1px 0 rgba(255, 255, 255, .5);
 }
 
 /* 模式开关：沿用名单管理窗口 .toggle 的视觉语言（轨道 + 滑点），
@@ -331,18 +324,18 @@
   border-radius: var(--pill);
   background:
     radial-gradient(circle at 8px 50%, var(--ink-dim) 3.6px, transparent 4px),
-    rgba(150, 183, 222, .16);
+    var(--line);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, .5);
   transition: background-color .18s ease;
 }
 .mode-switch[aria-pressed="true"] {
-  color: var(--gold);
+  color: var(--gold-text);
   border-color: var(--gold-line);
   background: var(--gold-soft);
 }
 .mode-switch[aria-pressed="true"]::before {
   background:
-    radial-gradient(circle at 22px 50%, #23180a 3.6px, transparent 4px),
+    radial-gradient(circle at 22px 50%, var(--on-gold) 3.6px, transparent 4px),
     linear-gradient(90deg, var(--gold), var(--gold-bright));
   box-shadow: 0 0 10px rgba(255, 194, 75, .45), inset 0 1px 1px rgba(255, 255, 255, .5);
 }

@@ -6,6 +6,9 @@
   <title>点名</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="main.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <!-- 必须同步、且在任何内容之前：首帧就要带上正确主题，避免启动闪色 -->
+  <script src="theme-boot.js"></script>
 </head>
 <body class="main-page">
   <div class="board-backdrop"></div>
@@ -61,6 +64,19 @@
         <button id="slots-plus" class="stepper-btn" type="button"
                 title="增加一台" aria-label="增加一台">+</button>
       </div>
+      <button id="theme" class="btn btn-icon" type="button" aria-pressed="false"
+              title="主题：深色（点击切换亮色）" aria-label="切换主题">
+        <svg id="theme-dark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.5 14.3A8.6 8.6 0 1 1 9.7 3.5a6.8 6.8 0 0 0 10.8 10.8z" />
+        </svg>
+        <svg id="theme-light" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+             style="display: none">
+          <circle cx="12" cy="12" r="4.2" />
+          <path d="M12 2.6v2.4M12 19v2.4M2.6 12h2.4M19 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7" />
+        </svg>
+      </button>
       <button id="sound" class="btn btn-icon" type="button" aria-pressed="true"
               title="音效：开（点击静音）" aria-label="音效">
         <svg id="sound-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
