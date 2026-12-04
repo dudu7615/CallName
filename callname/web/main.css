@@ -230,12 +230,25 @@
   100% { transform: scale(1); }
 }
 
+/* 撒花层：铺满窗口、不吃鼠标事件，层级在滚轮之上、按钮之下。
+   z-index 不能压过 .controls（否则粒子会盖住按钮的点击区域），
+   也不能低于 .reels（撒花要看得见）。 */
+.confetti-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
 /* ---------- 控制区 ---------- */
 .controls {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 12px;
+  /* 撒花层是 z-index:2 的 fixed canvas；按钮要压在纸屑上面才好点 */
+  position: relative;
+  z-index: 5;
 }
 
 /* 台数步进器：圆形 −/+ 夹住读数，0 时显示「自动」。 */

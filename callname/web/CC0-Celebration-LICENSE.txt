@@ -1,0 +1,28 @@
+CC0 庆祝音效 —— 掌声与欢呼
+================================
+
+本目录的 celebrate.ogg 与 cheer.ogg 均来自 OpenGameArt，原样分发，
+未做转码、裁剪或改名以外的任何修改。
+
+    文件                出处                                  许可        时长    大小    原始文件名
+    web/celebrate.ogg   "Well Done" by qubodup                CC0 1.0    4.01s   44 KB   Well Done CCBY3.ogg
+    web/cheer.ogg       "Cheers" by Nocturnal_Vanguard        CC0 1.0    2.03s   50 KB   cheers_1.ogg
+
+    https://opengameart.org/content/well-done
+    https://opengameart.org/content/cheers-0
+    CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+说明：
+
+- "Well Done" 的原始文件名里带 CCBY3（作者早期用 CC-BY 3.0 发布），作者已于
+  2024-10-05 在页面与文件说明中改为 CC0，旧文件名未改；以页面上的 CC0 为准。
+- 两个文件都是 Vorbis 编码、单声道、44.1/48 kHz，浏览器 decodeAudioData 可直接解码。
+
+sha256（可用于核对是否被改动）：
+
+    8ef5cdf2323ce9efd19f5553757c607ecb57647bd568316958472ab6b9048dfc  celebrate.ogg
+    10d9f614307127a8c2b2b129e9a291b6071c8fc91f1fed4916f78ad47c956b25  cheer.ogg
+
+CC0 不要求署名；此处保留出处是为了日后替换音效时能追溯。
+CC0 1.0 的法律文本全文见同目录 Kenney-Audio-LICENSE.txt 的后半部分
+（两份资源都采用 CC0 1.0 Universal，条款相同）。

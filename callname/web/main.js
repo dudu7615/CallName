@@ -14,6 +14,7 @@
 
 import { ReelBoard } from './reels.js';
 import { Sfx } from './sfx.js';
+import { Confetti, laneColors } from './confetti.js';
 
 // 单台自动旋转时长。原来 3000ms 配合 10 格位移，最后一格要停 1.1 秒；
 // 改成 2000ms + 20 格后末段明显更干脆（详细测算见 reel.js 的 SPIN_TRAVEL）。
@@ -46,6 +47,7 @@ const state = {
 };
 
 const sfx = new Sfx();
+const confetti = new Confetti(document.body);
 
 /** --auto 自测用：回调次数与真正发声次数分开计数。
  *  两者之差就是 Sfx 的节流效果，无手势时前者有值、后者为 0。 */
@@ -53,13 +55,30 @@ let tickTotal = 0;
 let finishTotal = 0;
 let tickPlayed = 0;
 let finishPlayed = 0;
+let confettiBursts = 0;
+let celebrates = 0;
+let celebratesPlayed = 0;
 
 const board = new ReelBoard(
   /** @type {HTMLElement} */ (document.getElementById('reels')),
   /** @type {HTMLTemplateElement} */ (document.getElementById('reel-template')),
   {
     onTick: () => { tickTotal += 1; if (sfx.tick()) tickPlayed += 1; },
-    onFinish: () => { finishTotal += 1; if (sfx.finish()) finishPlayed += 1; },
+    // index = 哪一台停稳：撒花只落在这一台上，欢呼等整批结束再响
+    onFinish: (index) => {
+      finishTotal += 1;
+      if (sfx.finish()) finishPlayed += 1;
+      const rect = board.laneRect(index);
+      const lane = board.laneElement(index);
+      if (rect && lane) {
+        confetti.burst(rect, laneColors(lane));
+        confettiBursts += 1;
+      }
+    },
+    onBatchDone: () => {
+      celebrates += 1;
+      if (sfx.celebrate()) celebratesPlayed += 1;
+    },
   },
 );
 // 布局重建后：有上一批结果就按原位摆回，否则画待机；
@@ -604,6 +623,9 @@ window.__state = () => ({
   finishes: finishTotal,
   ticks_played: tickPlayed,
   finishes_played: finishPlayed,
+  confetti_bursts: confettiBursts,
+  celebrates: celebrates,
+  celebrates_played: celebratesPlayed,
   cycle: state.status ? state.status.cycle : null,
   remaining: state.status ? state.status.remaining : null,
   active: state.status ? state.status.active : null,
@@ -624,3 +646,5 @@ window.__state = () => ({
 });
 
 window.addEventListener('pywebviewready', () => { void boot(); });
+// 页面关闭时停掉 confetti 的 rAF 与 resize 监听
+window.addEventListener('beforeunload', () => confetti.dispose());

@@ -117,11 +117,19 @@ def test_audio_assets_exist_and_are_smoke_checked() -> None:
     报错；release.yml 的冒烟清单是白名单，不在这里断言就等于没人检查。
     """
     web = ROOT / "callname" / "web"
-    for name in ("tick.ogg", "finish.ogg", "Kenney-Audio-LICENSE.txt"):
+    names = (
+        "tick.ogg",
+        "finish.ogg",
+        "celebrate.ogg",
+        "cheer.ogg",
+        "Kenney-Audio-LICENSE.txt",
+        "CC0-Celebration-LICENSE.txt",
+    )
+    for name in names:
         path = web / name
         assert path.is_file(), f"{name} 缺失"
         assert path.stat().st_size > 0, f"{name} 是空文件"
 
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    for name in ("tick.ogg", "finish.ogg", "Kenney-Audio-LICENSE.txt"):
+    for name in names:
         assert f"$web\\{name}" in workflow, f"{name} 不在打包冒烟清单里"
