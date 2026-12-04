@@ -25,6 +25,11 @@ const TEXT_SIZE = 0.59;
 // 只防「宽高为 0 / 极端尺寸」时字号退化成 0；正常窗口远大于它。
 const ITEM_FLOOR = 8;
 
+// 每台一个色相（金 / 橙红 / 玫红 / 品红 / 紫 / 蓝 / 青 / 绿 / 黄绿），
+// 并排时能一眼区分「哪台是哪台」。实际颜色由 main.css 从 --lane-hue 派生，
+// 亮暗两套主题各自调亮度，所以这里只给色相。
+const LANE_HUES = [38, 12, 342, 300, 262, 200, 172, 140, 96];
+
 /** @typedef {{ id: number, name: string, weight: number, decoys: string[] }} Slot */
 /** @typedef {{ cols: number, rows: number, item: number, slots: number }} Layout */
 /** @typedef {{ onTick?: () => void, onFinish?: () => void }} ReelHooks */
@@ -219,6 +224,10 @@ export class ReelBoard {
       const fragment = /** @type {DocumentFragment} */ (this.template.content.cloneNode(true));
       const lane = /** @type {HTMLElement | null} */ (fragment.querySelector('.reel'));
       if (!lane) break;
+      // 台位配色：只设自定义属性，不要加 padding/border——.clip 的位置与
+      // 格高都是实测的，给 .reel 加盒模型会整体偏移。
+      lane.dataset.lane = String(index);
+      lane.style.setProperty('--lane-hue', String(LANE_HUES[index % LANE_HUES.length]));
       const clip = /** @type {HTMLElement} */ (lane.querySelector('.clip'));
       const strip = /** @type {HTMLElement} */ (lane.querySelector('.strip'));
       this.container.appendChild(fragment);
