@@ -147,7 +147,7 @@ def _start_auto(window: webview.Window, count: int) -> None:
                     break
                 window.evaluate_js("window.clickStop && window.clickStop()")
                 time.sleep(0.12)
-            # 自动模式 3.0s 起自停、依次错开；最多 9 台约 8s，留一点余量
+            # 自动模式 2.0s 起自停、每台再错开 240~480ms；9 台约 5s，留足余量
             if _wait_idle(window, timeout=12.0):
                 done += 1
             else:

@@ -15,7 +15,9 @@
 import { ReelBoard } from './reels.js';
 import { Sfx } from './sfx.js';
 
-const SPIN_MS = 3000;
+// 单台自动旋转时长。原来 3000ms 配合 10 格位移，最后一格要停 1.1 秒；
+// 改成 2000ms + 20 格后末段明显更干脆（详细测算见 reel.js 的 SPIN_TRAVEL）。
+const SPIN_MS = 2000;
 const POLL_MS = 1500;
 const IDLE_DECOY_POOL = ['点名', '准备开始', '点击开始'];
 

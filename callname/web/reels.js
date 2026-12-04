@@ -289,12 +289,12 @@ export class ReelBoard {
 
   /**
    * 自动模式：所有台同帧起转，随机顺序依次停下。
-   * 第 i 台停下的时长 = base + 前面各台间隔（300~600ms）之和。
+   * 第 i 台停下的时长 = base + 前面各台间隔（240~480ms）之和。
    * @param {Slot[]} slots
    * @param {{ base?: number }} [options]
    * @returns {Promise<void>}
    */
-  async spinAll(slots, { base = 3000 } = {}) {
+  async spinAll(slots, { base = 2000 } = {}) {
     this._fill(slots);
     const order = this.reels
       .map((_, index) => index)
@@ -307,7 +307,7 @@ export class ReelBoard {
     let offset = 0;
     for (const index of order) {
       durations[index] = base + offset;
-      offset += 300 + Math.floor(Math.random() * 301);
+      offset += 240 + Math.floor(Math.random() * 241);
     }
 
     this.spinning = true;
