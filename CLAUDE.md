@@ -71,9 +71,16 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   布局重建会 `dispose()` 所有旧 `Reel` 并重建 DOM，所以**旋转中绝不重建**：
   resize / 字体就绪只置 `layoutDirty`，停稳后由 `_afterIdle()` 补一次。
 - **多台编排也在 `ReelBoard`**：自动模式 `spinAll()` 同帧起转、台位索引洗牌后
-  第 i 台 `duration = base + 累计 random(300..600)`；手动模式 `startAll()` 全部持续转、
+  第 i 台 `duration = base + 累计 random(240..480)`（`main.js` 的 `SPIN_MS = 2000`）；
+  手动模式 `startAll()` 全部持续转、
   `stopNext()` 每次按从左到右停一台，`main.js` 用 `state.pendingStops` 同步按钮上的
-  「停 (剩 N)」。所有台共用同一组音效回调，`finish` 的 250ms 节流会让停得极近时少响。
+  「停 (剩 N)」。`onTick` 所有台共用一个回调，`onFinish(index)` 由 `_rebuild` 逐台
+  包闭包带出台位号（撒花要落在中奖那一台）；`finish` 的 250ms 节流会让停得极近时少响。
+  整批收尾时 `_batchDone()` 才触发一次 `onBatchDone`（掌声+欢呼只该响一次）。
+- **自动模式的位移与缓动**（`reel.js`）：`SPIN_TRAVEL = 20` 格，缓动
+  `cubic-bezier(.22,.6,.38,1)`。**不要改回 `H*0.6 + h*8` 配 `.08,.82,.06,1`**：
+  那条曲线终点斜率趋零，赢家会在最后一格里停 1.1 秒（「停在最后一个名字处太久」
+  就是这么来的）。`ABOVE = 26` 必须 ≥ `SPIN_TRAVEL + 半视口`，否则起转时条带顶部露白。
 - **台数上限**（`meta.draw_slots`，0 = 自动）：`board.userSlots` 为固定台数，
   `lanes = min(9, userSlots || 9, 名单人数)`——窗口大小不参与，只有名单人数会压台数。
   固定台数时按该台数所需行列单独算 `item`（`biggest(pick)`）。
@@ -133,6 +140,23 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
 - **音效随包分发**：`web/tick.ogg` / `web/finish.ogg` 来自 Kenney Interface Sounds 1.0
   （CC0 1.0，出处与 sha256 见 `web/Kenney-Audio-LICENSE.txt`）。静音开关存
   `meta.sound_enabled`，缺省为开；它只是课堂便利，不是权限系统。
+  掌声/欢呼 `web/celebrate.ogg` / `web/cheer.ogg` 来自 OpenGameArt（CC0 1.0，
+  见 `web/CC0-Celebration-LICENSE.txt`），用 `Promise.allSettled` 加载——
+  **缺这两个文件只能少掌声，不能让 tick/finish 一起失效**。
+- **逐台配色在 `web/theme.css`**：`.reel:nth-child(9n+k)` 只声明 `--lane-hue`，
+  `.reel` 再按主题派生 `--lane/--lane-bright/--lane-soft/--lane-line/...`。
+  用纯 CSS 而不是 JS 逐个设变量：重建台位（缩放、改台数）时不会错位。
+  深色下文字用 `--lane-bright`（62% 亮度的紫色对比度只有 4.0），亮色下整套
+  压到 32%/26% 亮度。**不要在 `.reel` 上加 padding/border**（滚轮几何全靠实测）。
+- **亮暗主题**：令牌集中在 `style.css` 的 `:root`，亮色只在
+  `:root[data-theme="light"]` 覆写，组件规则不要写死颜色。主题存 `meta.theme`，
+  首帧靠 `app.py` 的 `_page_url()`（URL fragment `#theme=`）+ `web/theme-boot.js`
+  同步脚本，**两者缺一都会在启动时闪一下另一种底色**。管理窗口是独立进程，
+  已打开的窗口不会实时跟随。金色文字统一用 `--gold-text`（`--gold` 是按钮底色，
+  在浅底上直接当文字用会看不清）。
+- **撒花在 `web/confetti.js`**：canvas 粒子，按屏幕坐标画，与台位 DOM 不绑定；
+  颜色读 `--lane` 系列所以跟着主题走。`.confetti-layer` 的 z-index 必须低于
+  `.controls`（按钮已提到 z-index:5），否则粒子会盖住按钮。
 - **字体只有 Regular 一个字重**：`font-weight: 700` 不会真的加粗——强调用颜色、
   `text-shadow` 或 `-webkit-text-stroke`。改 `--item` 时不要给 `.cell` 加 padding/border：
   `reel.js` 的 `_restY` 按单元格实测高度定位，高度被撑开会让赢家偏离高亮带。
@@ -142,7 +166,7 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
 - `callname.db` 在程序目录旁，已被 `.gitignore` 忽略，不要提交。
 - 表：`person`（权重 / 累计次数 / 启用）、`draw_log`（审计）、
   `meta`（`roster_version` / `cycle` / `admin_password` / `draw_mode` / `sound_enabled` /
-  `draw_slots`）。
+  `draw_slots` / `theme`）。
 - 迁移：`PRAGMA user_version` + `MIGRATIONS` 列表；加迁移时追加函数并递增版本号。
 
 ## 测试与验收
