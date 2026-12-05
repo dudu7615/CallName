@@ -116,12 +116,12 @@ uv run main.py --auto 3                       # 自测：自动连抽 3 次
 - 手动停模式转速约 38 格/秒，逐格播放会糊成连续噪声，因此每 3 格抽稀一次（约 13 次/秒）。
   多台同时转时所有台共用同一组回调，`finish` 有 250ms 节流，停得极近时可能少响一声。
 - 主窗口右下角的喇叭按钮可以静音，状态存在数据库 `meta` 里，重启后保持。
-- 每台中奖时在该台上撒一簇纸屑；**本批全部停稳后**再播一次掌声 + 欢呼
-  （不是每台各播一遍，否则 9 台依次停下会叠成噪音）。掌声与欢呼来自
-  OpenGameArt 的两个 CC0 资源，见 `callname/web/CC0-Celebration-LICENSE.txt`。
+- 每台中奖时在该台上撒一簇纸屑。自动模式下，**本批全部停稳后**播一次掌声 + 欢呼
+  （不是每台各播一遍，否则 9 台依次停下会叠成噪音）；手动停模式下**每停一台播一次**。
+  欢呼是 BigSoundBank 的 CC0 资源，见 `callname/web/CC0-Celebration-LICENSE.txt`。
 - `--auto` 自测是程序化点击，不算可信用户手势，浏览器会拒绝启动音频，**无声属预期**。
   自测时看 `window.__state()` 里的 `ticks_played` / `finishes_played` /
-  `celebrates_played` 即可确认回调有跑到。
+  `celebrates_played` / `manual_cheers_played` 即可确认回调有跑到。
 
 ## 主题
 

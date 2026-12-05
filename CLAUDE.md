@@ -75,8 +75,8 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   手动模式 `startAll()` 全部持续转、
   `stopNext()` 每次按从左到右停一台，`main.js` 用 `state.pendingStops` 同步按钮上的
   「停 (剩 N)」。`onTick` 所有台共用一个回调，`onFinish(index)` 由 `_rebuild` 逐台
-  包闭包带出台位号（撒花要落在中奖那一台）；`finish` 的 250ms 节流会让停得极近时少响。
-  整批收尾时 `_batchDone()` 才触发一次 `onBatchDone`（掌声+欢呼只该响一次）。
+  包闭包带出台位号（撒花要落在中奖那一台），`onCheer(index)` 同理；
+  `finish` 的 250ms 节流会让停得极近时少响。
 - **自动模式的位移与缓动**（`reel.js`）：`SPIN_TRAVEL = 20` 格，缓动
   `cubic-bezier(.22,.6,.38,1)`。**不要改回 `H*0.6 + h*8` 配 `.08,.82,.06,1`**：
   那条曲线终点斜率趋零，赢家会在最后一格里停 1.1 秒（「停在最后一个名字处太久」
@@ -140,9 +140,10 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
 - **音效随包分发**：`web/tick.ogg` / `web/finish.ogg` 来自 Kenney Interface Sounds 1.0
   （CC0 1.0，出处与 sha256 见 `web/Kenney-Audio-LICENSE.txt`）。静音开关存
   `meta.sound_enabled`，缺省为开；它只是课堂便利，不是权限系统。
-  掌声/欢呼 `web/celebrate.ogg` / `web/cheer.ogg` 来自 OpenGameArt（CC0 1.0，
-  见 `web/CC0-Celebration-LICENSE.txt`），用 `Promise.allSettled` 加载——
-  **缺这两个文件只能少掌声，不能让 tick/finish 一起失效**。
+  欢呼 `web/cheer.mp3` 来自 BigSoundBank（CC0 1.0，见 `web/CC0-Celebration-LICENSE.txt`），
+  用 `Promise.allSettled` 加载——**缺这个文件只能少欢呼，不能让 tick/finish 一起失效**。
+  播法：自动模式整批停完一次（`doDraw` 里 `await board.spinAll` 之后）；
+  手动停模式**每停一台一次**（`Reel._landNext` 的 `_cheerFx` → `onCheer(index)`）。
 - **逐台配色在 `web/theme.css`**：`.reel:nth-child(9n+k)` 只声明 `--lane-hue`，
   `.reel` 再按主题派生 `--lane/--lane-bright/--lane-soft/--lane-line/...`。
   用纯 CSS 而不是 JS 逐个设变量：重建台位（缩放、改台数）时不会错位。
@@ -155,8 +156,9 @@ uv sync --group build && uv run pyinstaller packaging/main.spec   # 打包（仅
   已打开的窗口不会实时跟随。金色文字统一用 `--gold-text`（`--gold` 是按钮底色，
   在浅底上直接当文字用会看不清）。
 - **撒花在 `web/confetti.js`**：canvas 粒子，按屏幕坐标画，与台位 DOM 不绑定；
-  颜色读 `--lane` 系列所以跟着主题走。`.confetti-layer` 的 z-index 必须低于
-  `.controls`（按钮已提到 z-index:5），否则粒子会盖住按钮。
+  颜色读 `--lane` 系列所以跟着主题走。**canvas 必须真的 `appendChild` 进 DOM**
+  （曾经只建了节点没挂载，计数在涨但一个像素都看不到）。`.confetti-layer` 的
+  z-index 必须低于 `.controls`（按钮已提到 z-index:5），否则粒子会盖住按钮。
 - **字体只有 Regular 一个字重**：`font-weight: 700` 不会真的加粗——强调用颜色、
   `text-shadow` 或 `-webkit-text-stroke`。改 `--item` 时不要给 `.cell` 加 padding/border：
   `reel.js` 的 `_restY` 按单元格实测高度定位，高度被撑开会让赢家偏离高亮带。
