@@ -37,6 +37,9 @@ export class Confetti {
     this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this._onResize = () => this._resize();
     window.addEventListener('resize', this._onResize);
+    // 必须真的挂进 DOM：只建 canvas、不 appendChild 时它不在渲染树里，
+    // 粒子画得再多也一个像素都看不到。
+    host.appendChild(this.canvas);
     this._resize();
   }
 
