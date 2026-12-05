@@ -32,7 +32,7 @@ const ITEM_FLOOR = 8;
  * @typedef {{
  *   onTick?: () => void,
  *   onFinish?: LaneHook,
- *   onBatchDone?: () => void,
+ *   onCheer?: LaneHook,
  * }} ReelHooks
  */
 
@@ -235,6 +235,7 @@ export class ReelBoard {
       this.reels.push(new Reel(clip, strip, {
         onTick: hooks.onTick,
         onFinish: hooks.onFinish ? () => hooks.onFinish?.(index) : null,
+        onCheer: hooks.onCheer ? () => hooks.onCheer?.(index) : null,
       }));
     }
     this.spinning = false;
@@ -332,7 +333,6 @@ export class ReelBoard {
     });
     await Promise.all(running);
     this.spinning = false;
-    this._batchDone();
     this._afterIdle();
   }
 
@@ -366,10 +366,7 @@ export class ReelBoard {
     next.stopInfinite();
     const left = this.spinningCount();
     this.spinning = left > 0;
-    if (!this.spinning) {
-      this._batchDone();
-      this._afterIdle();
-    }
+    if (!this.spinning) this._afterIdle();
     return left;
   }
 
@@ -377,7 +374,6 @@ export class ReelBoard {
   stopAll() {
     for (const reel of this.reels) reel.stopInfinite();
     this.spinning = false;
-    this._batchDone();
     this._afterIdle();
   }
 
@@ -425,18 +421,6 @@ export class ReelBoard {
     if (!this.layoutDirty) return;
     this.layoutDirty = false;
     if (this.relayout(true) && this._onRebuilt) this._onRebuilt();
-  }
-
-  /**
-   * @private 本批全部停稳后回调一次（掌声/欢呼只该整批响一次，
-   * 9 台各响一遍会叠成噪音）。
-   */
-  _batchDone() {
-    try {
-      this.hooks.onBatchDone?.();
-    } catch {
-      /* 庆祝音效失败不能影响抽签收尾 */
-    }
   }
 
   /**

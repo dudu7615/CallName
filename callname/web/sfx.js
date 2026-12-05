@@ -17,11 +17,9 @@ const MIN_TICK_GAP = 70;
 /** finish 的最小间隔（ms）：连续快抽时不要让两个结束音叠在一起。 */
 const MIN_FINISH_GAP = 250;
 
-/** 掌声+欢呼的最小间隔（ms）：整批一次，太近会盖住下一批的 tick。 */
-const MIN_CELEBRATE_GAP = 800;
-
-/** 欢呼比掌声晚一点进来，两段叠着才像「先鼓掌、再叫好」。 */
-const CHEER_DELAY_MS = 120;
+/** 欢呼的最小间隔（ms）。自动模式整批一次，手动模式每停一台一次；
+ *  这个值只是防连点，不需要大：手动停模式下用户可能很快连停两台。 */
+const MIN_CHEER_GAP = 300;
 
 /** 主音量。课堂音响上 1.0 的确认音会刺耳，压到一半左右。 */
 const MASTER_GAIN = 0.55;
@@ -37,21 +35,17 @@ const RETRY_COOLDOWN_MS = 1000;
 
 export class Sfx {
   /**
-   * @param {{ tickUrl?: string, finishUrl?: string,
-   *           celebrateUrl?: string, cheerUrl?: string }} [options]
+   * @param {{ tickUrl?: string, finishUrl?: string, cheerUrl?: string }} [options]
    */
   constructor({
     tickUrl = 'tick.ogg',
     finishUrl = 'finish.ogg',
-    celebrateUrl = 'celebrate.ogg',
-    cheerUrl = 'cheer.ogg',
+    cheerUrl = 'cheer.mp3',
   } = {}) {
     /** @type {string} */
     this._tickUrl = tickUrl;
     /** @type {string} */
     this._finishUrl = finishUrl;
-    /** @type {string} */
-    this._celebrateUrl = celebrateUrl;
     /** @type {string} */
     this._cheerUrl = cheerUrl;
 
@@ -63,9 +57,7 @@ export class Sfx {
     this._tickBuffer = null;
     /** @type {AudioBuffer | null} */
     this._finishBuffer = null;
-    /** @type {AudioBuffer | null} 掌声；解码失败时为 null，不影响前两个 */
-    this._celebrateBuffer = null;
-    /** @type {AudioBuffer | null} */
+    /** @type {AudioBuffer | null} 掌声+欢呼；解码失败时为 null，不影响前两个 */
     this._cheerBuffer = null;
     /** @type {Promise<void> | null} 只解锁/解码一次，并发调用共用同一个承诺 */
     this._unlocking = null;
@@ -83,7 +75,7 @@ export class Sfx {
     /** @type {number} */
     this._lastFinish = 0;
     /** @type {number} */
-    this._lastCelebrate = 0;
+    this._lastCheer = 0;
   }
 
   /** 设置是否播放；不影响已解码的 buffer，也不建 AudioContext。 */
@@ -139,13 +131,8 @@ export class Sfx {
         ]);
         this._tickBuffer = tick;
         this._finishBuffer = finish;
-        // 庆祝音效是后加的，缺文件/解码失败不能连累 tick/finish：
-        // 用 allSettled，逐个落位，失败只是「没有掌声」。
-        const [celebrate, cheer] = await Promise.allSettled([
-          this._load(ctx, this._celebrateUrl),
-          this._load(ctx, this._cheerUrl),
-        ]);
-        this._celebrateBuffer = celebrate.status === 'fulfilled' ? celebrate.value : null;
+        // 欢呼是可选增强，缺文件/解码失败不能连累 tick/finish
+        const [cheer] = await Promise.allSettled([this._load(ctx, this._cheerUrl)]);
         this._cheerBuffer = cheer.status === 'fulfilled' ? cheer.value : null;
         this.failed = null;
       } catch (error) {
@@ -195,18 +182,15 @@ export class Sfx {
   }
 
   /**
-   * 本批全部停稳时调用一次：掌声先起、欢呼稍后叠进来。
-   * 两个采样任一没加载成功就播另一个；都没有则静默。
+   * 掌声 + 欢呼。自动模式整批收尾时一次；手动停模式每停一台一次。
    * @returns {boolean} 是否真的发出了声音
    */
-  celebrate() {
-    if (!this.enabled || this._ctx === null || this._master === null) return false;
+  cheer() {
+    if (!this._canPlay(this._cheerBuffer)) return false;
     const now = performance.now();
-    if (now - this._lastCelebrate < MIN_CELEBRATE_GAP) return false;
-    if (!this._celebrateBuffer && !this._cheerBuffer) return false;
-    this._lastCelebrate = now;
-    if (this._celebrateBuffer) this._play(this._celebrateBuffer, { rate: 1, gain: 0.85 });
-    if (this._cheerBuffer) this._play(this._cheerBuffer, { rate: 1, gain: 0.7, delayMs: CHEER_DELAY_MS });
+    if (now - this._lastCheer < MIN_CHEER_GAP) return false;
+    this._lastCheer = now;
+    this._play(this._cheerBuffer, { rate: 1, gain: 0.9 });
     return true;
   }
 
@@ -222,9 +206,9 @@ export class Sfx {
    * 每次播放都新建 source node：AudioBufferSourceNode 是一次性的，
    * 复用同一个节点会静默无声。
    * @param {AudioBuffer} buffer
-   * @param {{ rate: number, gain: number, delayMs?: number }} shape
+   * @param {{ rate: number, gain: number }} shape
    */
-  _play(buffer, { rate, gain, delayMs = 0 }) {
+  _play(buffer, { rate, gain }) {
     const ctx = this._ctx;
     const master = this._master;
     if (!ctx || !master) return;
@@ -240,8 +224,7 @@ export class Sfx {
         source.connect(envelope);
         envelope.connect(master);
       }
-      if (delayMs > 0) source.start(ctx.currentTime + delayMs / 1000);
-      else source.start();
+      source.start();
     } catch (error) {
       this.failed = error instanceof Error ? error.message : String(error);
     }

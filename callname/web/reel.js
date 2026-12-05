@@ -31,7 +31,8 @@ const MANUAL_TICK_EVERY = 3;    // 手动停模式每跨几格响一次（约 13
 const EMPTY_DECOY = '···';
 
 /** @typedef {{ id: number, name: string, weight: number }} Winner */
-/** @typedef {{ onTick?: (() => void) | null, onFinish?: (() => void) | null }} ReelHooks */
+/** @typedef {{ onTick?: (() => void) | null, onFinish?: (() => void) | null,
+ *              onCheer?: (() => void) | null }} ReelHooks */
 
 export class Reel {
   /**
@@ -39,7 +40,7 @@ export class Reel {
    * @param {HTMLElement} strip .strip 条带
    * @param {ReelHooks} [hooks] 音效回调；Reel 本身不认识音频，便于单测与替换
    */
-  constructor(clip, strip, { onTick = null, onFinish = null } = {}) {
+  constructor(clip, strip, { onTick = null, onFinish = null, onCheer = null } = {}) {
     this.clip = clip;
     this.strip = strip;
     this.timer = null;
@@ -50,6 +51,8 @@ export class Reel {
     this._onTick = onTick;
     /** @type {(() => void) | null} */
     this._onFinish = onFinish;
+    /** @type {(() => void) | null} 手动停模式：每落一台播一次欢呼 */
+    this._onCheer = onCheer;
 
     // 手动停模式的 rAF 循环状态
     /** @type {number} */
@@ -103,6 +106,7 @@ export class Reel {
     this.strip.replaceChildren();
     this._onTick = null;
     this._onFinish = null;
+    this._onCheer = null;
   }
 
   /** 用名字数组构建条带，winIndex 位置是赢家（先不加高亮，由 reveal() 揭开）。 */
@@ -323,6 +327,16 @@ export class Reel {
     this._tickAcc = 0;
     this.reveal();
     this._finishFx();
+    this._cheerFx();
+  }
+
+  /** @private 手动停模式每停一台播一次欢呼；失败不影响抽签。 */
+  _cheerFx() {
+    try {
+      if (this._onCheer) this._onCheer();
+    } catch {
+      /* 音效是锦上添花，吞掉 */
+    }
   }
 
   /** @private 匀速阶段：每帧推进 offset，取模换行（内容周期重复所以无缝）。 */

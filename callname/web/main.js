@@ -56,28 +56,37 @@ let finishTotal = 0;
 let tickPlayed = 0;
 let finishPlayed = 0;
 let confettiBursts = 0;
+/** 自动模式：整批停完后播一次欢呼 */
 let celebrates = 0;
 let celebratesPlayed = 0;
+/** 手动停模式：每停一台播一次 */
+let manualCheers = 0;
+let manualCheersPlayed = 0;
+
+/** 撒花：给某一台放纸屑。手动/自动都走这里，保证每台中奖都看得到。 */
+function burstConfetti(index) {
+  const rect = board.laneRect(index);
+  const lane = board.laneElement(index);
+  if (!rect || !lane) return;
+  confetti.burst(rect, laneColors(lane));
+  confettiBursts += 1;
+}
 
 const board = new ReelBoard(
   /** @type {HTMLElement} */ (document.getElementById('reels')),
   /** @type {HTMLTemplateElement} */ (document.getElementById('reel-template')),
   {
     onTick: () => { tickTotal += 1; if (sfx.tick()) tickPlayed += 1; },
-    // index = 哪一台停稳：撒花只落在这一台上，欢呼等整批结束再响
+    // 每台停稳：撒花只落在这一台上
     onFinish: (index) => {
       finishTotal += 1;
       if (sfx.finish()) finishPlayed += 1;
-      const rect = board.laneRect(index);
-      const lane = board.laneElement(index);
-      if (rect && lane) {
-        confetti.burst(rect, laneColors(lane));
-        confettiBursts += 1;
-      }
+      burstConfetti(index);
     },
-    onBatchDone: () => {
-      celebrates += 1;
-      if (sfx.celebrate()) celebratesPlayed += 1;
+    // 手动停模式：每停一台播一次欢呼
+    onCheer: () => {
+      manualCheers += 1;
+      if (sfx.cheer()) manualCheersPlayed += 1;
     },
   },
 );
@@ -307,6 +316,9 @@ async function doDraw() {
     state.lastWinners = result.slots.map((slot) => slot.name);
     await board.spinAll(result.slots, { base: SPIN_MS });
     settled = true;
+    // 自动模式：整批停完播一次欢呼（手动模式由每台的 onCheer 负责）
+    celebrates += 1;
+    if (sfx.cheer()) celebratesPlayed += 1;
     if (result.auto_reset) {
       showToast(`本轮已抽完，已自动进入第 ${result.cycle} 轮`);
     }
@@ -626,6 +638,8 @@ window.__state = () => ({
   confetti_bursts: confettiBursts,
   celebrates: celebrates,
   celebrates_played: celebratesPlayed,
+  manual_cheers: manualCheers,
+  manual_cheers_played: manualCheersPlayed,
   cycle: state.status ? state.status.cycle : null,
   remaining: state.status ? state.status.remaining : null,
   active: state.status ? state.status.active : null,

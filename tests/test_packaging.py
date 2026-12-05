@@ -120,8 +120,7 @@ def test_audio_assets_exist_and_are_smoke_checked() -> None:
     names = (
         "tick.ogg",
         "finish.ogg",
-        "celebrate.ogg",
-        "cheer.ogg",
+        "cheer.mp3",
         "Kenney-Audio-LICENSE.txt",
         "CC0-Celebration-LICENSE.txt",
     )
