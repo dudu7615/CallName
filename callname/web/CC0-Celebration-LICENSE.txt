@@ -1,0 +1,26 @@
+CC0 庆祝音效 —— 掌上与欢呼
+============================
+
+本目录的 cheer.mp3 来自 BigSoundBank，CC0 1.0（公有领域等效）。
+原文件下载后仅做了「截取前 5.4 秒 + 转 MP3 96kbps」处理，未做其它改动。
+
+    本项目文件        原始文件 / 出处                                    许可     时长     大小
+    web/cheer.mp3     Shouts and Applauses of Teens #2（青少年喊 "yeah"    CC0 1.0  5.43s   64 KB
+                      并鼓掌），作者 Joseph SARDIN，Sound number 0237
+
+    https://bigsoundbank.com/shouts-and-applauses-of-teens-2-s0237.html
+    https://bigsoundbank.com/UPLOAD/mp3/0237.mp3
+    CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+说明：
+
+- 原始文件 5.54 秒，末尾约 1 秒是静音，已截到 5.4 秒。
+- 单声道 44.1 kHz，MP3 96 kbps，浏览器 decodeAudioData 可直接解码。
+
+sha256（可用于核对 sliced 版本）：
+
+    77749290774a2ae58a319ef823d0143664916af4654b5aea2791a841960b42d7  cheer.mp3
+
+CC0 不要求署名；此处保留出处是为了日后替换音效时能追溯。
+CC0 1.0 的法律文本全文见同目录 Kenney-Audio-LICENSE.txt 的后半部分
+（两份资源都采用 CC0 1.0 Universal，条款相同）。

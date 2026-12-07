@@ -27,7 +27,14 @@ const ITEM_FLOOR = 8;
 
 /** @typedef {{ id: number, name: string, weight: number, decoys: string[] }} Slot */
 /** @typedef {{ cols: number, rows: number, item: number, slots: number }} Layout */
-/** @typedef {{ onTick?: () => void, onFinish?: () => void }} ReelHooks */
+/**
+ * @typedef {(index: number) => void} LaneHook 台位级回调，index 是建台时的顺序
+ * @typedef {{
+ *   onTick?: () => void,
+ *   onFinish?: LaneHook,
+ *   onCheer?: LaneHook,
+ * }} ReelHooks
+ */
 
 /** 用 Canvas 量「最长姓名在 100px 字号下占多少宽度」，避免按字符数瞎猜。 */
 function measureTextRatio(names, fontFamily) {
@@ -222,7 +229,14 @@ export class ReelBoard {
       const clip = /** @type {HTMLElement} */ (lane.querySelector('.clip'));
       const strip = /** @type {HTMLElement} */ (lane.querySelector('.strip'));
       this.container.appendChild(fragment);
-      this.reels.push(new Reel(clip, strip, this.hooks));
+      // 每台包一层闭包，把台位索引带进 onFinish：撒花要落在中奖的那一台，
+      // 共享同一个回调就只能知道「有台停了」，不知道是哪台。
+      const hooks = this.hooks;
+      this.reels.push(new Reel(clip, strip, {
+        onTick: hooks.onTick,
+        onFinish: hooks.onFinish ? () => hooks.onFinish?.(index) : null,
+        onCheer: hooks.onCheer ? () => hooks.onCheer?.(index) : null,
+      }));
     }
     this.spinning = false;
     this.starting = false;
@@ -289,12 +303,12 @@ export class ReelBoard {
 
   /**
    * 自动模式：所有台同帧起转，随机顺序依次停下。
-   * 第 i 台停下的时长 = base + 前面各台间隔（300~600ms）之和。
+   * 第 i 台停下的时长 = base + 前面各台间隔（240~480ms）之和。
    * @param {Slot[]} slots
    * @param {{ base?: number }} [options]
    * @returns {Promise<void>}
    */
-  async spinAll(slots, { base = 3000 } = {}) {
+  async spinAll(slots, { base = 2000 } = {}) {
     this._fill(slots);
     const order = this.reels
       .map((_, index) => index)
@@ -307,7 +321,7 @@ export class ReelBoard {
     let offset = 0;
     for (const index of order) {
       durations[index] = base + offset;
-      offset += 300 + Math.floor(Math.random() * 301);
+      offset += 240 + Math.floor(Math.random() * 241);
     }
 
     this.spinning = true;
@@ -399,7 +413,6 @@ export class ReelBoard {
     if (lane) lane.classList.toggle('is-empty', empty);
   }
 
-  /** @private 布局脏了就在空闲时补一次重排。 */
   /**
    * @private 布局脏了就在空闲时补一次重排。
    * force：旋转中 resize 也可能只是台数变了，尺寸没变也要重建。
@@ -408,5 +421,27 @@ export class ReelBoard {
     if (!this.layoutDirty) return;
     this.layoutDirty = false;
     if (this.relayout(true) && this._onRebuilt) this._onRebuilt();
+  }
+
+  /**
+   * 拿某台 .clip 的屏幕矩形，撒花按它定位。
+   * @param {number} index
+   * @returns {DOMRect | null}
+   */
+  laneRect(index) {
+    const reel = this.reels[index];
+    if (!reel) return null;
+    return reel.clip.getBoundingClientRect();
+  }
+
+  /**
+   * 拿某台 .reel 元素，用来读该台的强调色。
+   * @param {number} index
+   * @returns {HTMLElement | null}
+   */
+  laneElement(index) {
+    const reel = this.reels[index];
+    if (!reel) return null;
+    return /** @type {HTMLElement | null} */ (reel.clip.closest('.reel'));
   }
 }

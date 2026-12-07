@@ -10,6 +10,14 @@
 const ABOVE = 26;   // 赢家上方假名数量
 const BELOW = 5;    // 赢家下方假名数量，保证静止时下半格不露白
 
+// 自动模式：从「赢家下方 SPIN_TRAVEL 格」一路滚到赢家。
+// 原来只滚约 10 格（H*0.6 + h*8），配合终点斜率趋零的缓动，赢家会在
+// 最后一格里停 1.1 秒；改成 20 格 + 更陡的减速后，最后一格只占约 0.4 秒。
+// ABOVE 必须 ≥ SPIN_TRAVEL + 半视口，否则起转时条带顶部会露白。
+const SPIN_TRAVEL = 20;
+// 减速曲线：前段快、末端仍然快速收敛（不是 ease-out 那种长尾巴）。
+const SPIN_EASING = 'cubic-bezier(.22,.6,.38,1)';
+
 // 手动停模式：条带是一段假名周期重复多份，靠取模实现无缝循环。
 // 点「停」时只前进到最近的下一格（≤1 格），所以周期长度只要够覆盖
 // 「当前偏移 + 一个视口」即可。
@@ -23,7 +31,8 @@ const MANUAL_TICK_EVERY = 3;    // 手动停模式每跨几格响一次（约 13
 const EMPTY_DECOY = '···';
 
 /** @typedef {{ id: number, name: string, weight: number }} Winner */
-/** @typedef {{ onTick?: (() => void) | null, onFinish?: (() => void) | null }} ReelHooks */
+/** @typedef {{ onTick?: (() => void) | null, onFinish?: (() => void) | null,
+ *              onCheer?: (() => void) | null }} ReelHooks */
 
 export class Reel {
   /**
@@ -31,7 +40,7 @@ export class Reel {
    * @param {HTMLElement} strip .strip 条带
    * @param {ReelHooks} [hooks] 音效回调；Reel 本身不认识音频，便于单测与替换
    */
-  constructor(clip, strip, { onTick = null, onFinish = null } = {}) {
+  constructor(clip, strip, { onTick = null, onFinish = null, onCheer = null } = {}) {
     this.clip = clip;
     this.strip = strip;
     this.timer = null;
@@ -42,6 +51,8 @@ export class Reel {
     this._onTick = onTick;
     /** @type {(() => void) | null} */
     this._onFinish = onFinish;
+    /** @type {(() => void) | null} 手动停模式：每落一台播一次欢呼 */
+    this._onCheer = onCheer;
 
     // 手动停模式的 rAF 循环状态
     /** @type {number} */
@@ -95,6 +106,7 @@ export class Reel {
     this.strip.replaceChildren();
     this._onTick = null;
     this._onFinish = null;
+    this._onCheer = null;
   }
 
   /** 用名字数组构建条带，winIndex 位置是赢家（先不加高亮，由 reveal() 揭开）。 */
@@ -180,8 +192,10 @@ export class Reel {
     const H = this.clip.clientHeight;
     const restY = this._restY(winnerEl, h, H);
 
-    // 起点在下方：一段可观的位移，让“自下而上”明确可读
-    const startY = restY + H * 0.6 + h * 8;
+    // 起点在下方：固定滚 SPIN_TRAVEL 格，让「自下而上」明确可读。
+    // 不再用 H*0.6 + h*8：那个式子把位移绑在视口高上，格高小时滚格数太少，
+    // 同样 2 秒里格子数不够，看起来反而更慢。
+    const startY = restY + h * SPIN_TRAVEL;
     this.clip.classList.remove('is-kicking');
     this.strip.style.transition = 'none';
     this.strip.style.transform = `translate3d(0, ${startY}px, 0)`;
@@ -205,7 +219,7 @@ export class Reel {
       this.timer = window.setTimeout(finish, duration + 400);
 
       this._startProbe(startY, h);
-      this.strip.style.transition = `transform ${duration}ms cubic-bezier(.08,.82,.06,1)`;
+      this.strip.style.transition = `transform ${duration}ms ${SPIN_EASING}`;
       this.strip.style.transform = `translate3d(0, ${restY}px, 0)`;
     });
 
@@ -313,6 +327,16 @@ export class Reel {
     this._tickAcc = 0;
     this.reveal();
     this._finishFx();
+    this._cheerFx();
+  }
+
+  /** @private 手动停模式每停一台播一次欢呼；失败不影响抽签。 */
+  _cheerFx() {
+    try {
+      if (this._onCheer) this._onCheer();
+    } catch {
+      /* 音效是锦上添花，吞掉 */
+    }
   }
 
   /** @private 匀速阶段：每帧推进 offset，取模换行（内容周期重复所以无缝）。 */

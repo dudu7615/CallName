@@ -14,8 +14,11 @@
 
 import { ReelBoard } from './reels.js';
 import { Sfx } from './sfx.js';
+import { Confetti, laneColors } from './confetti.js';
 
-const SPIN_MS = 3000;
+// 单台自动旋转时长。原来 3000ms 配合 10 格位移，最后一格要停 1.1 秒；
+// 改成 2000ms + 20 格后末段明显更干脆（详细测算见 reel.js 的 SPIN_TRAVEL）。
+const SPIN_MS = 2000;
 const POLL_MS = 1500;
 const IDLE_DECOY_POOL = ['点名', '准备开始', '点击开始'];
 
@@ -39,9 +42,12 @@ const state = {
   drawSlots: 0,
   /** @type {string[]} 最近一批结果，布局重建后按原位摆回 */
   lastWinners: [],
+  /** @type {'dark' | 'light'} 已保存的主题；首帧由 URL fragment 决定 */
+  theme: 'dark',
 };
 
 const sfx = new Sfx();
+const confetti = new Confetti(document.body);
 
 /** --auto 自测用：回调次数与真正发声次数分开计数。
  *  两者之差就是 Sfx 的节流效果，无手势时前者有值、后者为 0。 */
@@ -49,13 +55,39 @@ let tickTotal = 0;
 let finishTotal = 0;
 let tickPlayed = 0;
 let finishPlayed = 0;
+let confettiBursts = 0;
+/** 自动模式：整批停完后播一次欢呼 */
+let celebrates = 0;
+let celebratesPlayed = 0;
+/** 手动停模式：每停一台播一次 */
+let manualCheers = 0;
+let manualCheersPlayed = 0;
+
+/** 撒花：给某一台放纸屑。手动/自动都走这里，保证每台中奖都看得到。 */
+function burstConfetti(index) {
+  const rect = board.laneRect(index);
+  const lane = board.laneElement(index);
+  if (!rect || !lane) return;
+  confetti.burst(rect, laneColors(lane));
+  confettiBursts += 1;
+}
 
 const board = new ReelBoard(
   /** @type {HTMLElement} */ (document.getElementById('reels')),
   /** @type {HTMLTemplateElement} */ (document.getElementById('reel-template')),
   {
     onTick: () => { tickTotal += 1; if (sfx.tick()) tickPlayed += 1; },
-    onFinish: () => { finishTotal += 1; if (sfx.finish()) finishPlayed += 1; },
+    // 每台停稳：撒花只落在这一台上
+    onFinish: (index) => {
+      finishTotal += 1;
+      if (sfx.finish()) finishPlayed += 1;
+      burstConfetti(index);
+    },
+    // 手动停模式：每停一台播一次欢呼
+    onCheer: () => {
+      manualCheers += 1;
+      if (sfx.cheer()) manualCheersPlayed += 1;
+    },
   },
 );
 // 布局重建后：有上一批结果就按原位摆回，否则画待机；
@@ -68,6 +100,9 @@ board.onRebuilt(() => {
 const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('start'));
 const startLabel = /** @type {HTMLElement} */ (document.getElementById('start-label'));
 const modeBtn = /** @type {HTMLButtonElement} */ (document.getElementById('mode'));
+const themeBtn = /** @type {HTMLButtonElement} */ (document.getElementById('theme'));
+const themeDarkIcon = /** @type {SVGElement} */ (document.getElementById('theme-dark'));
+const themeLightIcon = /** @type {SVGElement} */ (document.getElementById('theme-light'));
 const soundBtn = /** @type {HTMLButtonElement} */ (document.getElementById('sound'));
 const soundOnIcon = /** @type {SVGElement} */ (document.getElementById('sound-on'));
 const soundOffIcon = /** @type {SVGElement} */ (document.getElementById('sound-off'));
@@ -179,6 +214,21 @@ function syncSoundButton() {
   soundOffIcon.style.display = on ? 'none' : '';
 }
 
+/**
+ * 切换主题。页面首帧用的是 URL fragment 里的主题（见 theme-boot.js），
+ * 这里负责点击后的实际切换；图标显示「点一下会切到哪」而不是当前状态。
+ * @param {'dark' | 'light'} theme
+ */
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  themeBtn.setAttribute('aria-pressed', String(light));
+  themeBtn.title = light ? '主题：亮色（点击切换深色）' : '主题：深色（点击切换亮色）';
+  // 显示的是「切换目标」：当前亮色时给月亮（点它回深色）
+  themeDarkIcon.style.display = light ? '' : 'none';
+  themeLightIcon.style.display = light ? 'none' : '';
+}
+
 /** 切换模式开关的视觉与状态；调用方负责持久化。 */
 function applyMode(manual) {
   state.manual = manual;
@@ -266,6 +316,9 @@ async function doDraw() {
     state.lastWinners = result.slots.map((slot) => slot.name);
     await board.spinAll(result.slots, { base: SPIN_MS });
     settled = true;
+    // 自动模式：整批停完播一次欢呼（手动模式由每台的 onCheer 负责）
+    celebrates += 1;
+    if (sfx.cheer()) celebratesPlayed += 1;
     if (result.auto_reset) {
       showToast(`本轮已抽完，已自动进入第 ${result.cycle} 轮`);
     }
@@ -417,6 +470,20 @@ async function doToggleSound() {
   }
 }
 
+async function doToggleTheme() {
+  const next = state.theme === 'light' ? 'dark' : 'light';
+  const previous = state.theme;
+  state.theme = next;
+  applyTheme(next);   // 乐观切换
+  try {
+    await unwrap(window.pywebview.api.set_theme(next));
+  } catch (error) {
+    state.theme = previous;
+    applyTheme(previous);
+    showToast(`无法保存主题设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+  }
+}
+
 /** 串行保存队列：上一次保存（无论成败）结束后才发下一次。 */
 let slotSaveChain = Promise.resolve();
 
@@ -494,6 +561,7 @@ function bindEvents() {
   startBtn.addEventListener('click', () => { void doPrimary(); });
   modeBtn.addEventListener('click', () => { void doToggleMode(); });
   soundBtn.addEventListener('click', () => { void doToggleSound(); });
+  themeBtn.addEventListener('click', () => { void doToggleTheme(); });
   resetBtn.addEventListener('click', () => { void doReset(); });
   manageBtn.addEventListener('click', () => { void doOpenManage(); });
   slotsMinus.addEventListener('click', () => { void setDrawSlots(nextSlotValue(-1)); });
@@ -522,6 +590,9 @@ async function boot() {
     applyMode(settings.draw_mode === 'manual');
     sfx.setEnabled(settings.sound_enabled !== false);
     syncSoundButton();
+    // 首帧主题来自 URL fragment；这里以库里的值为准（例如用户手工改库后重启）
+    state.theme = settings.theme === 'light' ? 'light' : 'dark';
+    applyTheme(state.theme);
     // 台数要在首次布局之前生效，否则会先按自动排一遍再闪一下
     state.drawSlots = Number.isInteger(settings.draw_slots) ? settings.draw_slots : 0;
     board.setUserSlots(state.drawSlots);
@@ -557,12 +628,18 @@ window.__state = () => ({
   starting: state.starting,
   spinning: state.spinning,
   sound: sfx.enabled,
+  theme: state.theme,
   sound_ready: sfx.ready,
   sound_error: sfx.failed,
   ticks: tickTotal,
   finishes: finishTotal,
   ticks_played: tickPlayed,
   finishes_played: finishPlayed,
+  confetti_bursts: confettiBursts,
+  celebrates: celebrates,
+  celebrates_played: celebratesPlayed,
+  manual_cheers: manualCheers,
+  manual_cheers_played: manualCheersPlayed,
   cycle: state.status ? state.status.cycle : null,
   remaining: state.status ? state.status.remaining : null,
   active: state.status ? state.status.active : null,
@@ -583,3 +660,5 @@ window.__state = () => ({
 });
 
 window.addEventListener('pywebviewready', () => { void boot(); });
+// 页面关闭时停掉 confetti 的 rAF 与 resize 监听
+window.addEventListener('beforeunload', () => confetti.dispose());

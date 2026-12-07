@@ -10,7 +10,7 @@ from sqlmodel import select
 
 from callname.db import META_ADMIN_PASSWORD, Database, DbError
 from callname.models import DrawLog, Meta, Person
-from callname.schemas import DrawMode, ImportMode, PersonPatch
+from callname.schemas import DrawMode, ImportMode, PersonPatch, Theme
 
 
 def test_migrate_is_idempotent(tmp_path: Path) -> None:
@@ -218,6 +218,16 @@ def test_sound_enabled_roundtrip_and_dirty_value(db: Database) -> None:
 
     db.set_meta("sound_enabled", "maybe")
     assert db.get_sound_enabled() is True
+
+
+def test_theme_roundtrip_and_dirty_value(db: Database) -> None:
+    """默认深色；手改库写入认不出的值也不能让启动失败。"""
+    assert db.get_theme() is Theme.DARK
+    db.set_theme(Theme.LIGHT)
+    assert db.get_theme() is Theme.LIGHT
+
+    db.set_meta("theme", "sepia")
+    assert db.get_theme() is Theme.DARK, "脏值不能让两个窗口都起不来"
 
 
 def test_zero_weight_blocked_by_check_constraint(db: Database) -> None:

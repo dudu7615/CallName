@@ -17,6 +17,10 @@ const MIN_TICK_GAP = 70;
 /** finish 的最小间隔（ms）：连续快抽时不要让两个结束音叠在一起。 */
 const MIN_FINISH_GAP = 250;
 
+/** 欢呼的最小间隔（ms）。自动模式整批一次，手动模式每停一台一次；
+ *  这个值只是防连点，不需要大：手动停模式下用户可能很快连停两台。 */
+const MIN_CHEER_GAP = 300;
+
 /** 主音量。课堂音响上 1.0 的确认音会刺耳，压到一半左右。 */
 const MASTER_GAIN = 0.55;
 
@@ -31,13 +35,19 @@ const RETRY_COOLDOWN_MS = 1000;
 
 export class Sfx {
   /**
-   * @param {{ tickUrl?: string, finishUrl?: string }} [options]
+   * @param {{ tickUrl?: string, finishUrl?: string, cheerUrl?: string }} [options]
    */
-  constructor({ tickUrl = 'tick.ogg', finishUrl = 'finish.ogg' } = {}) {
+  constructor({
+    tickUrl = 'tick.ogg',
+    finishUrl = 'finish.ogg',
+    cheerUrl = 'cheer.mp3',
+  } = {}) {
     /** @type {string} */
     this._tickUrl = tickUrl;
     /** @type {string} */
     this._finishUrl = finishUrl;
+    /** @type {string} */
+    this._cheerUrl = cheerUrl;
 
     /** @type {AudioContext | null} */
     this._ctx = null;
@@ -47,6 +57,8 @@ export class Sfx {
     this._tickBuffer = null;
     /** @type {AudioBuffer | null} */
     this._finishBuffer = null;
+    /** @type {AudioBuffer | null} 掌声+欢呼；解码失败时为 null，不影响前两个 */
+    this._cheerBuffer = null;
     /** @type {Promise<void> | null} 只解锁/解码一次，并发调用共用同一个承诺 */
     this._unlocking = null;
     /** @type {number} 解码失败的次数：到上限后不再重试，免得每次抽签都报错 */
@@ -62,6 +74,8 @@ export class Sfx {
     this._lastTick = 0;
     /** @type {number} */
     this._lastFinish = 0;
+    /** @type {number} */
+    this._lastCheer = 0;
   }
 
   /** 设置是否播放；不影响已解码的 buffer，也不建 AudioContext。 */
@@ -117,6 +131,9 @@ export class Sfx {
         ]);
         this._tickBuffer = tick;
         this._finishBuffer = finish;
+        // 欢呼是可选增强，缺文件/解码失败不能连累 tick/finish
+        const [cheer] = await Promise.allSettled([this._load(ctx, this._cheerUrl)]);
+        this._cheerBuffer = cheer.status === 'fulfilled' ? cheer.value : null;
         this.failed = null;
       } catch (error) {
         this._failures += 1;
@@ -132,7 +149,7 @@ export class Sfx {
     return this._unlocking;
   }
 
-  /** 两个音效都已解码完成，可以随时播放。 */
+  /** 两个基础音效都已解码完成，可以随时播放。庆祝音效是可选增强。 */
   get ready() {
     return this._tickBuffer !== null && this._finishBuffer !== null;
   }
@@ -161,6 +178,19 @@ export class Sfx {
     if (now - this._lastFinish < MIN_FINISH_GAP) return false;
     this._lastFinish = now;
     this._play(this._finishBuffer, { rate: 1, gain: 1 });
+    return true;
+  }
+
+  /**
+   * 掌声 + 欢呼。自动模式整批收尾时一次；手动停模式每停一台一次。
+   * @returns {boolean} 是否真的发出了声音
+   */
+  cheer() {
+    if (!this._canPlay(this._cheerBuffer)) return false;
+    const now = performance.now();
+    if (now - this._lastCheer < MIN_CHEER_GAP) return false;
+    this._lastCheer = now;
+    this._play(this._cheerBuffer, { rate: 1, gain: 0.9 });
     return true;
   }
 
