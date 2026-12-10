@@ -151,6 +151,4 @@ Actions 的 Artifacts 与 Release 里；手动触发跑别的分支只打包、�
 
 ## 历史
 
-`doc/` 下的文档描述的是 V1 的 QML 实现，已过时，仅作存档。
-
 `1-webui-2-sqlite-memoized-eagle.md` 是 V2 的设计与实测记录。
