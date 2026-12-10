@@ -10,6 +10,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+#: 权重范围。权重 = 优先级（见 draw.py），三处实现必须一致：
+#: 数据库 CheckConstraint、ORM 字段约束、管理/导入的输入校验。
+WEIGHT_MIN = 1
+WEIGHT_MAX = 99
+
 
 class Theme(StrEnum):
     """界面亮暗主题；两个窗口共用。"""

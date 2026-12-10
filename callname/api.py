@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Callable
+from enum import StrEnum
 from pathlib import Path
 import subprocess
 
@@ -15,6 +16,11 @@ from pydantic import ValidationError
 from callname import auth
 from callname.db import Database, DbError
 from callname.draw import DrawSession
+from callname.import_service import (
+    commit_import as commit_import_service,
+    preview_import as preview_import_service,
+)
+from callname.importers import RosterError
 from callname.schemas import (
     ApiResponse,
     AuthState,
@@ -51,12 +57,14 @@ def _as_int(value: object) -> int | None:
     return None
 
 
-def _import_mode(raw: str) -> ImportMode:
-    """把桥上传来的字符串转成枚举；非法值交给 DbError 统一兜底。"""
+def _parse_enum[E: StrEnum](
+    enum_type: type[E], raw: str, code: str, message: str
+) -> E:
+    """把桥上传来的字符串转成枚举；非法值抛 DbError 走统一信封。"""
     try:
-        return ImportMode(raw)
+        return enum_type(raw)
     except ValueError as exc:
-        raise DbError("BAD_MODE", "导入模式只能是 merge 或 replace") from exc
+        raise DbError(code, message) from exc
 
 
 def _dump[T](response: ApiResponse[T]) -> dict[str, object]:
@@ -70,12 +78,7 @@ class MainApi:
     def __init__(self, *, session: DrawSession, db: Database) -> None:
         self._session = session
         self._db = db
-        self._window: webview.Window | None = None
         self._manager: subprocess.Popen[bytes] | None = None
-
-    def attach(self, window: webview.Window) -> None:
-        """由 app.py 注入窗口句柄；下划线属性不会被 pywebview 暴露。"""
-        self._window = window
 
     def status(self) -> dict[str, object]:
         try:
@@ -110,39 +113,54 @@ class MainApi:
             return _dump(fail("INTERNAL", f"读取设置失败：{exc}"))
 
     def set_draw_mode(self, mode: str) -> dict[str, object]:
-        try:
-            parsed = DrawMode(mode)
-        except ValueError:
-            return _dump(fail("BAD_MODE", "抽签模式只能是 auto 或 manual"))
-        try:
-            self._db.set_draw_mode(parsed)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_draw_mode failed")
-            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
-        return _dump(ok(self._settings()))
+        return self._save_setting(
+            "set_draw_mode",
+            lambda: self._db.set_draw_mode(
+                _parse_enum(DrawMode, mode, "BAD_MODE", "抽签模式只能是 auto 或 manual")
+            ),
+        )
 
     def set_sound_enabled(self, enabled: bool) -> dict[str, object]:
-        try:
-            self._db.set_sound_enabled(enabled)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_sound_enabled failed")
-            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
-        return _dump(ok(self._settings()))
+        return self._save_setting(
+            "set_sound_enabled", lambda: self._db.set_sound_enabled(enabled)
+        )
 
     def set_draw_slots(self, slots: int) -> dict[str, object]:
         """slots = 台数上限，0 表示按窗口自动；越界在 db 层夹到 0~9。"""
-        try:
+
+        def action() -> None:
             wanted = _as_int(slots)
             if wanted is None:
-                return _dump(fail("BAD_SLOTS", "台数必须是 0~9 的整数"))
+                raise DbError("BAD_SLOTS", "台数必须是 0~9 的整数")
             self._db.set_draw_slots(wanted)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_draw_slots failed")
+
+        return self._save_setting("set_draw_slots", action)
+
+    def set_theme(self, theme: str) -> dict[str, object]:
+        """theme = dark | light；非法值回 BAD_THEME 且不落库。"""
+        return self._save_setting(
+            "set_theme",
+            lambda: self._db.set_theme(
+                _parse_enum(Theme, theme, "BAD_THEME", "主题只能是 dark 或 light")
+            ),
+        )
+
+    def _save_setting(self, name: str, action: Callable[[], object]) -> dict[str, object]:
+        """四个 setter 的公共收尾：落库成功后回完整快照，前端不用猜另一个字段。
+
+        domain 错误（如 BAD_MODE）原样回给前端；其它异常才是内部错误。
+        """
+        try:
+            action()
+        except DbError as exc:
+            return _dump(fail(exc.code, exc.message))
+        except Exception as exc:  # pragma: no cover - 兜底，真正的 bug 才走到这里
+            logger.exception("{} failed", name)
             return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
         return _dump(ok(self._settings()))
 
     def _settings(self) -> SettingsResult:
-        """两个 setter 都回完整快照，前端不用再猜另一个字段的值。"""
+        """四个 setter 都回完整快照，前端不用再猜另一个字段的值。"""
         return SettingsResult(
             draw_mode=self._db.get_draw_mode(),
             sound_enabled=self._db.get_sound_enabled(),
@@ -150,24 +168,12 @@ class MainApi:
             theme=self._db.get_theme(),
         )
 
-    def set_theme(self, theme: str) -> dict[str, object]:
-        """theme = dark | light；非法值回 BAD_THEME 且不落库。"""
-        try:
-            parsed = Theme(theme)
-        except ValueError:
-            return _dump(fail("BAD_THEME", "主题只能是 dark 或 light"))
-        try:
-            self._db.set_theme(parsed)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_theme failed")
-            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
-        return _dump(ok(self._settings()))
-
     def open_manage(self) -> dict[str, object]:
         try:
             proc = self._manager
             if proc is not None and proc.poll() is None:
                 return _dump(ok(LaunchResult(launched=True, already_running=True)))
+            # app 会反向 import api，只能在调用时再取，避免模块级循环依赖。
             from callname.app import spawn_manager
 
             self._manager = spawn_manager(self._db.path)
@@ -205,7 +211,7 @@ class ManageApi:
         """首次设置；已配置时拒绝，避免被绕过验证直接改密码。"""
 
         def action() -> AuthState:
-            stored = self._db.get_admin_password_hash()
+            stored = self._require_stored(allow_empty=True)
             if stored:
                 raise DbError("ALREADY_CONFIGURED", "管理员密码已设置，请输入原密码解锁")
             if password != confirm:
@@ -222,9 +228,7 @@ class ManageApi:
 
     def unlock(self, password: str) -> dict[str, object]:
         def action() -> AuthState:
-            stored = self._db.get_admin_password_hash()
-            if not stored:
-                raise DbError("NOT_CONFIGURED", "还没有设置管理员密码")
+            stored = self._require_stored()
             if not auth.verify_password(password, stored):
                 logger.warning("unlock rejected: wrong password")
                 raise DbError("BAD_PASSWORD", "密码不正确")
@@ -246,9 +250,7 @@ class ManageApi:
         """需已解锁：先验旧密码，再校验新密码并重写哈希。"""
 
         def action() -> AuthState:
-            stored = self._db.get_admin_password_hash()
-            if not stored:
-                raise DbError("NOT_CONFIGURED", "还没有设置管理员密码")
+            stored = self._require_stored()
             if not auth.verify_password(old, stored):
                 raise DbError("BAD_PASSWORD", "原密码不正确")
             if new != confirm:
@@ -261,6 +263,17 @@ class ManageApi:
             return AuthState(configured=True, unlocked=True)
 
         return self._call("change_password", action, guard=True)
+
+    def _require_stored(self, *, allow_empty: bool = False) -> str:
+        """读当前密码哈希。
+
+        `allow_empty=True` 给首次设置用（空串 = 尚未设置，是合法状态）；
+        其余入口要求已配置，否则回 NOT_CONFIGURED。
+        """
+        stored = self._db.get_admin_password_hash()
+        if not stored and not allow_empty:
+            raise DbError("NOT_CONFIGURED", "还没有设置管理员密码")
+        return stored
 
     def _state(self) -> AuthState:
         return AuthState(
@@ -322,10 +335,8 @@ class ManageApi:
         return self._call("pick_import_file", action)
 
     def preview_import(self, path: str) -> dict[str, object]:
-        from callname.import_service import preview_import
-
         return self._call(
-            "preview_import", lambda: preview_import(self._db, Path(path))
+            "preview_import", lambda: preview_import_service(self._db, Path(path))
         )
 
     def commit_import(
@@ -336,12 +347,16 @@ class ManageApi:
         dedupe: bool = True,
     ) -> dict[str, object]:
         """mode 从 JS 过来是字符串，这里显式校验成枚举。"""
-        from callname.import_service import commit_import
-
         return self._call(
             "commit_import",
-            lambda: commit_import(
-                self._db, Path(path), _import_mode(mode), weight, dedupe
+            lambda: commit_import_service(
+                self._db,
+                Path(path),
+                _parse_enum(
+                    ImportMode, mode, "BAD_MODE", "导入模式只能是 merge 或 replace"
+                ),
+                weight,
+                dedupe,
             ),
         )
 
@@ -349,8 +364,6 @@ class ManageApi:
     def _call[T](
         self, name: str, action: Callable[[], T], *, guard: bool = True
     ) -> dict[str, object]:
-        from callname.importers import RosterError
-
         if guard and not self._unlocked:
             logger.warning("{} rejected: locked", name)
             return _dump(fail("LOCKED", "请先解锁名单管理"))

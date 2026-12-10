@@ -3,6 +3,8 @@
  * 每次变更后重新 list_people() 渲染（几十行，无需增量更新）。
  */
 
+import { createToast, errText, unwrap } from './api.js';
+
 const api = () => window.pywebview.api;
 
 /** @typedef {{id:number,name:string,weight:number,active:boolean,draw_count:number,sort_order:number,last_drawn_at:string|null}} PersonItem */
@@ -40,31 +42,8 @@ const checkAll = /** @type {HTMLInputElement} */ (document.getElementById('check
 const importModal = /** @type {HTMLElement} */ (document.getElementById('import-modal'));
 const confirmModal = /** @type {HTMLElement} */ (document.getElementById('confirm-modal'));
 
-class ApiFailure extends Error {
-  constructor(error) {
-    super(error.message);
-    this.code = error.code;
-  }
-}
-
-async function unwrap(promise) {
-  const response = await promise;
-  if (!response || response.ok !== true) {
-    throw new ApiFailure((response && response.error) || { code: 'UNKNOWN', message: '未知错误' });
-  }
-  return response.data;
-}
-
-/** @type {number} */
-let toastTimer = 0;
-
 /** 提示条：独立元素，不再借用顶部的统计文案。 */
-function toast(message) {
-  toastEl.textContent = message;
-  toastEl.classList.add('show');
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2600);
-}
+const toast = createToast(toastEl);
 
 /** @param {string|null} iso */
 function formatWhen(iso) {
@@ -186,35 +165,47 @@ async function loadAll() {
   statDraws.textContent = String(stats.sum_draws);
 }
 
-async function updatePerson(id, patch) {
+/**
+ * 六个增删改操作的公共壳子：调用 -> 刷新列表；失败只提示、不打断页面。
+ * @param {string} failLabel 失败提示前缀，如「保存失败」
+ * @param {() => Promise<void>} action
+ * @param {{ reload?: boolean }} [options] 失败后是否也重新拉一次列表
+ */
+async function runAction(failLabel, action, { reload = false } = {}) {
   try {
-    await unwrap(api().update_person(id, patch));
-    await loadAll();
+    await action();
   } catch (error) {
-    toast(`保存失败：${error instanceof Error ? error.message : String(error)}`);
-    await loadAll().catch(() => {});
+    toast(`${failLabel}：${errText(error)}`);
+    if (reload) await loadAll().catch(() => {});
   }
 }
 
+async function updatePerson(id, patch) {
+  await runAction(
+    '保存失败',
+    async () => {
+      await unwrap(api().update_person(id, patch));
+      await loadAll();
+    },
+    { reload: true },
+  );
+}
+
 async function setActive(id, active) {
-  try {
+  await runAction('操作失败', async () => {
     await unwrap(api().set_active(id, active));
     await loadAll();
-  } catch (error) {
-    toast(`操作失败：${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
 }
 
 /** @param {PersonItem} person */
 async function removePerson(person) {
   const confirmed = await askConfirm('删除姓名', `确定删除「${person.name}」吗？累计次数会一起删除。`);
   if (!confirmed) return;
-  try {
+  await runAction('删除失败', async () => {
     await unwrap(api().delete_person(person.id));
     await loadAll();
-  } catch (error) {
-    toast(`删除失败：${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
 }
 
 async function addPerson() {
@@ -225,7 +216,7 @@ async function addPerson() {
     return;
   }
   const weight = Number.parseInt(newWeightEl.value, 10) || 1;
-  try {
+  await runAction('添加失败', async () => {
     const result = await unwrap(api().add_person(name, weight));
     if (result.warning === 'DUPLICATE_NAME') {
       toast(`已添加「${name}」（名单中已有同名学生）`);
@@ -233,9 +224,7 @@ async function addPerson() {
     newNameEl.value = '';
     newWeightEl.value = '1';
     await loadAll();
-  } catch (error) {
-    toast(`添加失败：${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
 }
 
 async function deleteSelected() {
@@ -248,12 +237,10 @@ async function deleteSelected() {
   }
   const confirmed = await askConfirm('删除所选', `确定删除选中的 ${ids.length} 人吗？`);
   if (!confirmed) return;
-  try {
+  await runAction('删除失败', async () => {
     await unwrap(api().delete_many(ids));
     await loadAll();
-  } catch (error) {
-    toast(`删除失败：${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
 }
 
 async function clearCounts() {
@@ -262,30 +249,34 @@ async function clearCounts() {
     '将把所有人和抽签日志的累计次数清零。这一步无法撤销，确定继续吗？',
   );
   if (!confirmed) return;
-  try {
+  await runAction('操作失败', async () => {
     const result = await unwrap(api().clear_draw_counts());
     toast(`已清零 ${result.people} 人的累计次数`);
     await loadAll();
-  } catch (error) {
-    toast(`操作失败：${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
 }
 
 // ---------- 弹层 ----------
-/** @type {(() => void) | null} */
-let confirmResolve = null;
-
+/**
+ * 通用确认框。按钮每次点击都重新绑定，且只认这一次的 resolve——
+ * 原来用模块级 confirmResolve，连着开两次会互相串。
+ * @returns {Promise<boolean>}
+ */
 function askConfirm(title, text) {
+  document.getElementById('confirm-title').textContent = title;
+  document.getElementById('confirm-text').textContent = text;
+  confirmModal.hidden = false;
+  const okBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-ok'));
+  const cancelBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-cancel'));
   return new Promise((resolve) => {
-    document.getElementById('confirm-title').textContent = title;
-    document.getElementById('confirm-text').textContent = text;
-    confirmModal.hidden = false;
-    confirmResolve = () => { confirmModal.hidden = true; resolve(true); };
-    const cancel = () => { confirmModal.hidden = true; resolve(false); };
-    const okBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-ok'));
-    const cancelBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-cancel'));
-    okBtn.onclick = () => { confirmResolve && confirmResolve(); };
-    cancelBtn.onclick = cancel;
+    const close = (answer) => {
+      confirmModal.hidden = true;
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      resolve(answer);
+    };
+    okBtn.onclick = () => close(true);
+    cancelBtn.onclick = () => close(false);
   });
 }
 
@@ -332,7 +323,7 @@ async function pickImport() {
     const preview = await unwrap(api().preview_import(path));
     openImportModal(preview, path);
   } catch (error) {
-    toast(`读取文件失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`读取文件失败：${errText(error)}`);
   }
 }
 
@@ -352,7 +343,7 @@ async function commitImport() {
     toast(`导入完成：新增 ${result.added}，更新 ${result.updated}，跳过 ${result.skipped}`);
     await loadAll();
   } catch (error) {
-    toast(`导入失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`导入失败：${errText(error)}`);
   }
 }
 
@@ -391,7 +382,7 @@ async function enterManagement() {
     managementBound = true;
   }
   await loadAll().catch((error) => {
-    toast(`初始化失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`初始化失败：${errText(error)}`);
   });
 }
 
@@ -408,7 +399,7 @@ async function submitLock() {
     }
     await enterManagement();
   } catch (error) {
-    showLockError(error instanceof Error ? error.message : String(error));
+    showLockError(errText(error));
     lockPassword.select();
   } finally {
     lockSubmit.disabled = false;
@@ -426,7 +417,7 @@ async function bootLock() {
     }
   } catch (error) {
     paintLock(false);
-    showLockError(`无法读取密码状态：${error instanceof Error ? error.message : String(error)}`);
+    showLockError(`无法读取密码状态：${errText(error)}`);
   }
 }
 
@@ -458,7 +449,7 @@ async function submitPasswordChange() {
     passwordModal.hidden = true;
     toast('密码已修改');
   } catch (error) {
-    showPasswordError(error instanceof Error ? error.message : String(error));
+    showPasswordError(errText(error));
   }
 }
 

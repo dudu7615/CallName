@@ -16,13 +16,11 @@ from pathlib import Path
 import yaml
 from loguru import logger
 
-from callname.schemas import ImportFormat, ParsedRoster
+from callname.schemas import WEIGHT_MAX, WEIGHT_MIN, ImportFormat, ParsedRoster
 
 TEXT_ENCODINGS = ("utf-8-sig", "gb18030")
 CSV_HEADERS = {"姓名", "名字", "name", "学生", "学生姓名", "学生名字"}
 WEIGHT_HEADERS = {"weight", "权重"}
-MIN_WEIGHT = 1
-MAX_WEIGHT = 99
 TXT_SEPARATOR_RE = re.compile(r"[\s,，、]+")
 
 
@@ -72,7 +70,7 @@ def _normalise_weight(value: object) -> int | None:
         weight = int(value)
     except (TypeError, ValueError):
         return None
-    return weight if MIN_WEIGHT <= weight <= MAX_WEIGHT else None
+    return weight if WEIGHT_MIN <= weight <= WEIGHT_MAX else None
 
 
 def _collect(
@@ -106,11 +104,20 @@ def _from_yaml(data: bytes, path: Path) -> ParsedRoster:
         document = yaml.safe_load(_decode(data, path))
     except yaml.YAMLError as exc:
         raise RosterError("PARSE_ERROR", f"YAML 解析失败：{exc}") from exc
+    return _from_document(document, ImportFormat.YAML)
 
+
+def _from_document(document: object, fmt: ImportFormat) -> ParsedRoster:
+    """YAML 与 JSON 的结构约定一致：名字数组，或含 names 数组的对象。
+
+    逐项既可以是字符串，也可以是 `{name, weight}`。认不出的项计入 skipped。
+    """
     if isinstance(document, dict):
         document = document.get("names", [])
     if not isinstance(document, list):
-        raise RosterError("PARSE_ERROR", "YAML 必须是名字列表或含 names 的对象")
+        raise RosterError(
+            "PARSE_ERROR", f"{fmt.value.upper()} 必须是名字列表或含 names 的对象"
+        )
 
     entries: list[tuple[str, int | None]] = []
     skipped = 0
@@ -125,7 +132,7 @@ def _from_yaml(data: bytes, path: Path) -> ParsedRoster:
             entries.append((raw_name, _normalise_weight(item.get("weight"))))
         else:
             skipped += 1
-    return _collect(entries, ImportFormat.YAML, skipped)
+    return _collect(entries, fmt, skipped)
 
 
 def _from_txt(data: bytes, path: Path) -> ParsedRoster:
@@ -172,26 +179,7 @@ def _from_json(data: bytes, path: Path) -> ParsedRoster:
         document = json.loads(_decode(data, path))
     except json.JSONDecodeError as exc:
         raise RosterError("PARSE_ERROR", f"JSON 解析失败：{exc}") from exc
-
-    if isinstance(document, dict):
-        document = document.get("names", [])
-    if not isinstance(document, list):
-        raise RosterError("PARSE_ERROR", "JSON 必须是名字数组或含 names 的对象")
-
-    entries: list[tuple[str, int | None]] = []
-    skipped = 0
-    for item in document:
-        if isinstance(item, str):
-            entries.append((item, None))
-        elif isinstance(item, dict):
-            raw_name = item.get("name")
-            if not isinstance(raw_name, str):
-                skipped += 1
-                continue
-            entries.append((raw_name, _normalise_weight(item.get("weight"))))
-        else:
-            skipped += 1
-    return _collect(entries, ImportFormat.JSON, skipped)
+    return _from_document(document, ImportFormat.JSON)
 
 
 def _from_pkl(data: bytes, path: Path) -> ParsedRoster:

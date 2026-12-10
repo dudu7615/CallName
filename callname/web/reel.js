@@ -99,11 +99,8 @@ export class Reel {
 
   /** 重建前销毁：多台布局变化时每个实例都要停掉自己的 rAF / 探针 / 定时器。 */
   dispose() {
-    this._cancelLoop();
+    this.clear();
     window.clearTimeout(this._popTimer);
-    this.winnerEl = null;
-    this._pendingWinner = null;
-    this.strip.replaceChildren();
     this._onTick = null;
     this._onFinish = null;
     this._onCheer = null;
@@ -156,12 +153,7 @@ export class Reel {
 
   /** 静止时（无动画）把赢家格摆到高亮带中心。 */
   settle() {
-    const winner = this.winnerEl;
-    if (!winner) return;
-    this.strip.style.transition = 'none';
-    this.strip.style.transform = `translate3d(0, ${this._restY(winner)}, 0)`;
-    // 强制 reflow，确保后续过渡从当前位置开始
-    void this.strip.offsetHeight;
+    this._settleCell(this.winnerEl);
   }
 
   /**
@@ -368,11 +360,12 @@ export class Reel {
     }
   }
 
-  /** @private 把指定格瞬间摆到高亮带中心（不减高亮，交给 reveal）。 */
+  /** @private 把指定格瞬间摆到高亮带中心（不改高亮，交给 reveal）。 */
   _settleCell(cell) {
     if (!cell) return;
     this.strip.style.transition = 'none';
     this.strip.style.transform = `translate3d(0, ${this._restY(cell)}px, 0)`;
+    // 强制 reflow，确保后续过渡从当前位置开始
     void this.strip.offsetHeight;
   }
 
