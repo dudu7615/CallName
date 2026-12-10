@@ -73,12 +73,7 @@ class MainApi:
     def __init__(self, *, session: DrawSession, db: Database) -> None:
         self._session = session
         self._db = db
-        self._window: webview.Window | None = None
         self._manager: subprocess.Popen[bytes] | None = None
-
-    def attach(self, window: webview.Window) -> None:
-        """由 app.py 注入窗口句柄；下划线属性不会被 pywebview 暴露。"""
-        self._window = window
 
     def status(self) -> dict[str, object]:
         try:

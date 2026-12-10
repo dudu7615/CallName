@@ -11,7 +11,8 @@
 
 import { Reel } from './reel.js';
 
-const MAX_SLOTS = 9;
+//: 台数上限，与 Python 侧 db.MAX_DRAW_SLOTS / draw.MAX_DRAW_BATCH 一致。
+export const MAX_SLOTS = 9;
 const MAX_COLS = 3;
 const MAX_ROWS = 3;
 const LANE_GAP = 16;
@@ -128,11 +129,6 @@ export class ReelBoard {
   /** 注册窗口尺寸变化；旋转中只标脏，等空闲再重排。 */
   attach() {
     window.addEventListener('resize', this._onResize);
-  }
-
-  detach() {
-    window.removeEventListener('resize', this._onResize);
-    window.clearTimeout(this._resizeTimer);
   }
 
   /** @param {string[]} names 当前启用名单，用于实测最长姓名宽度 */
@@ -386,13 +382,6 @@ export class ReelBoard {
     this.spinning = left > 0;
     if (!this.spinning) this._afterIdle();
     return left;
-  }
-
-  /** 兜底：一次停完所有台（页面隐藏或异常收尾）。 */
-  stopAll() {
-    for (const reel of this.reels) reel.stopInfinite();
-    this.spinning = false;
-    this._afterIdle();
   }
 
   /** @returns {number} 当前仍在转的台数 */

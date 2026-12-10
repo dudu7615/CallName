@@ -12,7 +12,7 @@
  *   set_draw_slots(slots) -> ApiResponse<SettingsResult>
  */
 
-import { ReelBoard } from './reels.js';
+import { MAX_SLOTS, ReelBoard } from './reels.js';
 import { Sfx } from './sfx.js';
 import { Confetti, laneColors } from './confetti.js';
 import { ApiFailure, createToast, errText, unwrap } from './api.js';
@@ -176,7 +176,7 @@ function syncSlotStepper() {
 
 /** 台数上限：9 台与启用人数取小（窗口大小不再影响台数）。 */
 function maxSlotCount() {
-  return Math.max(1, Math.min(9, board.capacity));
+  return Math.max(1, Math.min(MAX_SLOTS, board.capacity));
 }
 
 /** 音效按钮的图标与按下态；静音时换成带斜杠的喇叭。 */
@@ -467,7 +467,7 @@ let slotSaveChain = Promise.resolve();
  * 保存失败才回滚。自动模式抽签期间 busy 已禁用按钮，走到这里的只有手动停。
  */
 function setDrawSlots(next) {
-  const wanted = Math.max(0, Math.min(next, 9));
+  const wanted = Math.max(0, Math.min(next, MAX_SLOTS));
   const previous = state.drawSlots;
   if (wanted === previous) return;
   state.drawSlots = wanted;

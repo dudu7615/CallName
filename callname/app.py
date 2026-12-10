@@ -173,7 +173,11 @@ def _run_window(
     debug: bool,
     on_loaded: Callable[[webview.Window], None] | None = None,
 ) -> int:
-    """两个窗口的唯一启动路径：建窗、注入句柄、起事件循环。"""
+    """两个窗口的唯一启动路径：建窗、注入句柄、起事件循环。
+
+    `api` 需要 acquire 自己的窗口才能调用的（如管理窗口的文件对话框），
+    由各自的 attach 方法接收句柄；`MainApi` 没有这种调用，所以只登记。
+    """
     window = webview.create_window(
         title,
         url=_page_url(db, page),
@@ -184,7 +188,8 @@ def _run_window(
         background_color=_board_bg(db),
     )
     handle = _require_window(window)
-    api.attach(handle)
+    if isinstance(api, ManageApi):
+        api.attach(handle)
     if on_loaded is not None:
         handle.events.loaded += lambda: on_loaded(handle)
     webview.start(gui=_gui_backend(), debug=debug, http_server=True, icon=str(ICON))
