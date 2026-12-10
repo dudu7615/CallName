@@ -3,6 +3,8 @@
  * 每次变更后重新 list_people() 渲染（几十行，无需增量更新）。
  */
 
+import { createToast, errText, unwrap } from './api.js';
+
 const api = () => window.pywebview.api;
 
 /** @typedef {{id:number,name:string,weight:number,active:boolean,draw_count:number,sort_order:number,last_drawn_at:string|null}} PersonItem */
@@ -40,31 +42,8 @@ const checkAll = /** @type {HTMLInputElement} */ (document.getElementById('check
 const importModal = /** @type {HTMLElement} */ (document.getElementById('import-modal'));
 const confirmModal = /** @type {HTMLElement} */ (document.getElementById('confirm-modal'));
 
-class ApiFailure extends Error {
-  constructor(error) {
-    super(error.message);
-    this.code = error.code;
-  }
-}
-
-async function unwrap(promise) {
-  const response = await promise;
-  if (!response || response.ok !== true) {
-    throw new ApiFailure((response && response.error) || { code: 'UNKNOWN', message: '未知错误' });
-  }
-  return response.data;
-}
-
-/** @type {number} */
-let toastTimer = 0;
-
 /** 提示条：独立元素，不再借用顶部的统计文案。 */
-function toast(message) {
-  toastEl.textContent = message;
-  toastEl.classList.add('show');
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2600);
-}
+const toast = createToast(toastEl);
 
 /** @param {string|null} iso */
 function formatWhen(iso) {
@@ -191,7 +170,7 @@ async function updatePerson(id, patch) {
     await unwrap(api().update_person(id, patch));
     await loadAll();
   } catch (error) {
-    toast(`保存失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`保存失败：${errText(error)}`);
     await loadAll().catch(() => {});
   }
 }
@@ -201,7 +180,7 @@ async function setActive(id, active) {
     await unwrap(api().set_active(id, active));
     await loadAll();
   } catch (error) {
-    toast(`操作失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`操作失败：${errText(error)}`);
   }
 }
 
@@ -213,7 +192,7 @@ async function removePerson(person) {
     await unwrap(api().delete_person(person.id));
     await loadAll();
   } catch (error) {
-    toast(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`删除失败：${errText(error)}`);
   }
 }
 
@@ -234,7 +213,7 @@ async function addPerson() {
     newWeightEl.value = '1';
     await loadAll();
   } catch (error) {
-    toast(`添加失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`添加失败：${errText(error)}`);
   }
 }
 
@@ -252,7 +231,7 @@ async function deleteSelected() {
     await unwrap(api().delete_many(ids));
     await loadAll();
   } catch (error) {
-    toast(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`删除失败：${errText(error)}`);
   }
 }
 
@@ -267,7 +246,7 @@ async function clearCounts() {
     toast(`已清零 ${result.people} 人的累计次数`);
     await loadAll();
   } catch (error) {
-    toast(`操作失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`操作失败：${errText(error)}`);
   }
 }
 
@@ -332,7 +311,7 @@ async function pickImport() {
     const preview = await unwrap(api().preview_import(path));
     openImportModal(preview, path);
   } catch (error) {
-    toast(`读取文件失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`读取文件失败：${errText(error)}`);
   }
 }
 
@@ -352,7 +331,7 @@ async function commitImport() {
     toast(`导入完成：新增 ${result.added}，更新 ${result.updated}，跳过 ${result.skipped}`);
     await loadAll();
   } catch (error) {
-    toast(`导入失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`导入失败：${errText(error)}`);
   }
 }
 
@@ -391,7 +370,7 @@ async function enterManagement() {
     managementBound = true;
   }
   await loadAll().catch((error) => {
-    toast(`初始化失败：${error instanceof Error ? error.message : String(error)}`);
+    toast(`初始化失败：${errText(error)}`);
   });
 }
 
@@ -408,7 +387,7 @@ async function submitLock() {
     }
     await enterManagement();
   } catch (error) {
-    showLockError(error instanceof Error ? error.message : String(error));
+    showLockError(errText(error));
     lockPassword.select();
   } finally {
     lockSubmit.disabled = false;
@@ -426,7 +405,7 @@ async function bootLock() {
     }
   } catch (error) {
     paintLock(false);
-    showLockError(`无法读取密码状态：${error instanceof Error ? error.message : String(error)}`);
+    showLockError(`无法读取密码状态：${errText(error)}`);
   }
 }
 
@@ -458,7 +437,7 @@ async function submitPasswordChange() {
     passwordModal.hidden = true;
     toast('密码已修改');
   } catch (error) {
-    showPasswordError(error instanceof Error ? error.message : String(error));
+    showPasswordError(errText(error));
   }
 }
 

@@ -15,6 +15,7 @@
 import { ReelBoard } from './reels.js';
 import { Sfx } from './sfx.js';
 import { Confetti, laneColors } from './confetti.js';
+import { ApiFailure, createToast, errText, unwrap } from './api.js';
 
 // 单台自动旋转时长。原来 3000ms 配合 10 格位移，最后一格要停 1.1 秒；
 // 改成 2000ms + 20 格后末段明显更干脆（详细测算见 reel.js 的 SPIN_TRAVEL）。
@@ -118,37 +119,11 @@ const hudFill = /** @type {HTMLElement} */ (document.getElementById('hud-fill'))
 const hudTrack = /** @type {HTMLElement} */ (document.getElementById('hud-track'));
 const toast = /** @type {HTMLElement} */ (document.getElementById('toast'));
 
-let toastTimer = 0;
 /** 手动停模式下「抽完自动进下一轮」的提示延后到停稳再弹，避免干扰转动。 */
 /** @type {number | null} */
 let pendingAutoReset = null;
 
-/** @param {string} message @param {number} [ms] @param {boolean} [isError] */
-function showToast(message, ms = 2600, isError = false) {
-  toast.textContent = message;
-  toast.classList.toggle('is-error', isError);
-  toast.classList.add('show');
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toast.classList.remove('show'), ms);
-}
-
-/** 后端统一信封。 */
-class ApiFailure extends Error {
-  /** @param {{code: string, message: string}} error */
-  constructor(error) {
-    super(error.message);
-    this.code = error.code;
-  }
-}
-
-/** @param {Promise<any>} promise */
-async function unwrap(promise) {
-  const response = await promise;
-  if (!response || response.ok !== true) {
-    throw new ApiFailure((response && response.error) || { code: 'UNKNOWN', message: '未知错误' });
-  }
-  return response.data;
-}
+const showToast = createToast(toast);
 
 /**
  * 主按钮的文案与禁用状态都从这里出：手动停模式下它同时是「开始」和「停」。
@@ -334,9 +309,9 @@ async function doDraw() {
       showToast(error.message, 4000, true);
     } else if (settled) {
       // 抽签本身成功了，只是收尾的状态刷新失败：别把已经点亮的名字抹掉
-      showToast(`状态刷新失败：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+      showToast(`状态刷新失败：${errText(error)}`, 4000, true);
     } else {
-      showToast(`出错了：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+      showToast(`出错了：${errText(error)}`, 4000, true);
     }
     await refreshStatus({ force: true, keepResult: true }).catch(() => {});
   }
@@ -382,7 +357,7 @@ async function startManual() {
     if (error instanceof ApiFailure && error.code === 'EMPTY_ROSTER') {
       showToast(error.message, 4000, true);
     } else {
-      showToast(`出错了：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+      showToast(`出错了：${errText(error)}`, 4000, true);
     }
     await refreshStatus({ force: true }).catch(() => {});
   }
@@ -440,7 +415,7 @@ async function doReset() {
   } catch (error) {
     state.busy = false;
     syncButton();
-    showToast(`出错了：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`出错了：${errText(error)}`, 4000, true);
     await refreshStatus({ force: true }).catch(() => {});
   }
 }
@@ -453,7 +428,7 @@ async function doToggleMode() {
     await unwrap(window.pywebview.api.set_draw_mode(next ? 'manual' : 'auto'));
   } catch (error) {
     applyMode(!next);
-    showToast(`无法保存模式设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`无法保存模式设置：${errText(error)}`, 4000, true);
   }
 }
 
@@ -466,7 +441,7 @@ async function doToggleSound() {
   } catch (error) {
     sfx.setEnabled(!next);
     syncSoundButton();
-    showToast(`无法保存音效设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`无法保存音效设置：${errText(error)}`, 4000, true);
   }
 }
 
@@ -480,7 +455,7 @@ async function doToggleTheme() {
   } catch (error) {
     state.theme = previous;
     applyTheme(previous);
-    showToast(`无法保存主题设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`无法保存主题设置：${errText(error)}`, 4000, true);
   }
 }
 
@@ -528,7 +503,7 @@ async function saveDrawSlots(wanted, previous) {
       }
       syncSlotStepper();
     }
-    showToast(`无法保存台数设置：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`无法保存台数设置：${errText(error)}`, 4000, true);
   }
 }
 
@@ -553,7 +528,7 @@ async function doOpenManage() {
   try {
     await unwrap(window.pywebview.api.open_manage());
   } catch (error) {
-    showToast(`无法打开名单管理：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`无法打开名单管理：${errText(error)}`, 4000, true);
   }
 }
 
@@ -583,7 +558,7 @@ async function boot() {
   try {
     await refreshStatus({ force: true });
   } catch (error) {
-    showToast(`初始化失败：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`初始化失败：${errText(error)}`, 4000, true);
   }
   try {
     const settings = await unwrap(window.pywebview.api.get_settings());
@@ -599,7 +574,7 @@ async function boot() {
     syncSlotStepper();
   } catch (error) {
     applyMode(false);
-    showToast(`读取设置失败：${error instanceof Error ? error.message : String(error)}`, 4000, true);
+    showToast(`读取设置失败：${errText(error)}`, 4000, true);
   }
   // 字体加载完成后字宽实测才准，再排一次版
   if (document.fonts && document.fonts.ready) {
