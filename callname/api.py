@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Callable
+from enum import StrEnum
 from pathlib import Path
 import subprocess
 
@@ -51,12 +52,14 @@ def _as_int(value: object) -> int | None:
     return None
 
 
-def _import_mode(raw: str) -> ImportMode:
-    """把桥上传来的字符串转成枚举；非法值交给 DbError 统一兜底。"""
+def _parse_enum[E: StrEnum](
+    enum_type: type[E], raw: str, code: str, message: str
+) -> E:
+    """把桥上传来的字符串转成枚举；非法值抛 DbError 走统一信封。"""
     try:
-        return ImportMode(raw)
+        return enum_type(raw)
     except ValueError as exc:
-        raise DbError("BAD_MODE", "导入模式只能是 merge 或 replace") from exc
+        raise DbError(code, message) from exc
 
 
 def _dump[T](response: ApiResponse[T]) -> dict[str, object]:
@@ -110,58 +113,60 @@ class MainApi:
             return _dump(fail("INTERNAL", f"读取设置失败：{exc}"))
 
     def set_draw_mode(self, mode: str) -> dict[str, object]:
-        try:
-            parsed = DrawMode(mode)
-        except ValueError:
-            return _dump(fail("BAD_MODE", "抽签模式只能是 auto 或 manual"))
-        try:
-            self._db.set_draw_mode(parsed)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_draw_mode failed")
-            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
-        return _dump(ok(self._settings()))
+        return self._save_setting(
+            "set_draw_mode",
+            lambda: self._db.set_draw_mode(
+                _parse_enum(DrawMode, mode, "BAD_MODE", "抽签模式只能是 auto 或 manual")
+            ),
+        )
 
     def set_sound_enabled(self, enabled: bool) -> dict[str, object]:
-        try:
-            self._db.set_sound_enabled(enabled)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_sound_enabled failed")
-            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
-        return _dump(ok(self._settings()))
+        return self._save_setting(
+            "set_sound_enabled", lambda: self._db.set_sound_enabled(enabled)
+        )
 
     def set_draw_slots(self, slots: int) -> dict[str, object]:
         """slots = 台数上限，0 表示按窗口自动；越界在 db 层夹到 0~9。"""
-        try:
+
+        def action() -> None:
             wanted = _as_int(slots)
             if wanted is None:
-                return _dump(fail("BAD_SLOTS", "台数必须是 0~9 的整数"))
+                raise DbError("BAD_SLOTS", "台数必须是 0~9 的整数")
             self._db.set_draw_slots(wanted)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_draw_slots failed")
+
+        return self._save_setting("set_draw_slots", action)
+
+    def set_theme(self, theme: str) -> dict[str, object]:
+        """theme = dark | light；非法值回 BAD_THEME 且不落库。"""
+        return self._save_setting(
+            "set_theme",
+            lambda: self._db.set_theme(
+                _parse_enum(Theme, theme, "BAD_THEME", "主题只能是 dark 或 light")
+            ),
+        )
+
+    def _save_setting(self, name: str, action: Callable[[], object]) -> dict[str, object]:
+        """四个 setter 的公共收尾：落库成功后回完整快照，前端不用猜另一个字段。
+
+        domain 错误（如 BAD_MODE）原样回给前端；其它异常才是内部错误。
+        """
+        try:
+            action()
+        except DbError as exc:
+            return _dump(fail(exc.code, exc.message))
+        except Exception as exc:  # pragma: no cover - 兜底，真正的 bug 才走到这里
+            logger.exception("{} failed", name)
             return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
         return _dump(ok(self._settings()))
 
     def _settings(self) -> SettingsResult:
-        """两个 setter 都回完整快照，前端不用再猜另一个字段的值。"""
+        """四个 setter 都回完整快照，前端不用再猜另一个字段的值。"""
         return SettingsResult(
             draw_mode=self._db.get_draw_mode(),
             sound_enabled=self._db.get_sound_enabled(),
             draw_slots=self._db.get_draw_slots(),
             theme=self._db.get_theme(),
         )
-
-    def set_theme(self, theme: str) -> dict[str, object]:
-        """theme = dark | light；非法值回 BAD_THEME 且不落库。"""
-        try:
-            parsed = Theme(theme)
-        except ValueError:
-            return _dump(fail("BAD_THEME", "主题只能是 dark 或 light"))
-        try:
-            self._db.set_theme(parsed)
-        except Exception as exc:  # pragma: no cover
-            logger.exception("set_theme failed")
-            return _dump(fail("INTERNAL", f"保存设置失败：{exc}"))
-        return _dump(ok(self._settings()))
 
     def open_manage(self) -> dict[str, object]:
         try:
@@ -205,7 +210,7 @@ class ManageApi:
         """首次设置；已配置时拒绝，避免被绕过验证直接改密码。"""
 
         def action() -> AuthState:
-            stored = self._db.get_admin_password_hash()
+            stored = self._require_stored(allow_empty=True)
             if stored:
                 raise DbError("ALREADY_CONFIGURED", "管理员密码已设置，请输入原密码解锁")
             if password != confirm:
@@ -222,9 +227,7 @@ class ManageApi:
 
     def unlock(self, password: str) -> dict[str, object]:
         def action() -> AuthState:
-            stored = self._db.get_admin_password_hash()
-            if not stored:
-                raise DbError("NOT_CONFIGURED", "还没有设置管理员密码")
+            stored = self._require_stored()
             if not auth.verify_password(password, stored):
                 logger.warning("unlock rejected: wrong password")
                 raise DbError("BAD_PASSWORD", "密码不正确")
@@ -246,9 +249,7 @@ class ManageApi:
         """需已解锁：先验旧密码，再校验新密码并重写哈希。"""
 
         def action() -> AuthState:
-            stored = self._db.get_admin_password_hash()
-            if not stored:
-                raise DbError("NOT_CONFIGURED", "还没有设置管理员密码")
+            stored = self._require_stored()
             if not auth.verify_password(old, stored):
                 raise DbError("BAD_PASSWORD", "原密码不正确")
             if new != confirm:
@@ -261,6 +262,17 @@ class ManageApi:
             return AuthState(configured=True, unlocked=True)
 
         return self._call("change_password", action, guard=True)
+
+    def _require_stored(self, *, allow_empty: bool = False) -> str:
+        """读当前密码哈希。
+
+        `allow_empty=True` 给首次设置用（空串 = 尚未设置，是合法状态）；
+        其余入口要求已配置，否则回 NOT_CONFIGURED。
+        """
+        stored = self._db.get_admin_password_hash()
+        if not stored and not allow_empty:
+            raise DbError("NOT_CONFIGURED", "还没有设置管理员密码")
+        return stored
 
     def _state(self) -> AuthState:
         return AuthState(
@@ -341,7 +353,9 @@ class ManageApi:
         return self._call(
             "commit_import",
             lambda: commit_import(
-                self._db, Path(path), _import_mode(mode), weight, dedupe
+                self._db, Path(path), _parse_enum(
+                    ImportMode, mode, "BAD_MODE", "导入模式只能是 merge 或 replace"
+                ), weight, dedupe
             ),
         )
 

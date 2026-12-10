@@ -9,7 +9,6 @@ engine 本身是线程安全的，连接池会把连接借给任意线程，因�
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +18,11 @@ from sqlalchemy.engine import Connection, Engine, create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, col
 
-from callname.models import DrawLog, Meta, Person
+from callname.models import DrawLog, Meta, Person, _utcnow
 from callname.paths import DB_PATH
 from callname.schemas import (
+    WEIGHT_MAX,
+    WEIGHT_MIN,
     AddPersonResult,
     ClearCountsResult,
     DeleteManyResult,
@@ -56,10 +57,6 @@ class DbError(Exception):
 
     def __str__(self) -> str:
         return f"{self.code}: {self.message}"
-
-
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _set_pragmas(dbapi_conn: Any, _record: Any) -> None:
@@ -102,8 +99,10 @@ def _valid_name(name: str) -> str:
 
 
 def _valid_weight(weight: int) -> int:
-    if not 1 <= weight <= 99:
-        raise DbError("BAD_WEIGHT", "权重必须在 1 到 99 之间")
+    if not WEIGHT_MIN <= weight <= WEIGHT_MAX:
+        raise DbError(
+            "BAD_WEIGHT", f"权重必须在 {WEIGHT_MIN} 到 {WEIGHT_MAX} 之间"
+        )
     return weight
 
 
@@ -467,7 +466,9 @@ class Database:
             if not name:
                 continue
             raw_weight = weights[index] if index < len(weights) else fallback
-            weight = raw_weight if 1 <= raw_weight <= 99 else fallback
+            weight = (
+                raw_weight if WEIGHT_MIN <= raw_weight <= WEIGHT_MAX else fallback
+            )
             cleaned.append((name, weight))
 
         with self.transaction() as session:

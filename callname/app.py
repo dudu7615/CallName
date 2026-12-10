@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -161,40 +162,60 @@ def _start_auto(window: webview.Window, count: int) -> None:
     thread.start()
 
 
-def _open_main(db: Database, *, debug: bool, auto: int) -> int:
-    session = DrawSession(db)
-    api = MainApi(session=session, db=db)
+def _run_window(
+    db: Database,
+    *,
+    page: str,
+    title: str,
+    size: tuple[int, int],
+    min_size: tuple[int, int],
+    api: MainApi | ManageApi,
+    debug: bool,
+    on_loaded: Callable[[webview.Window], None] | None = None,
+) -> int:
+    """两个窗口的唯一启动路径：建窗、注入句柄、起事件循环。"""
     window = webview.create_window(
-        "点名",
-        url=_page_url(db, "index.html"),
+        title,
+        url=_page_url(db, page),
         js_api=api,
-        width=1280,
-        height=760,
-        min_size=(900, 600),
+        width=size[0],
+        height=size[1],
+        min_size=min_size,
         background_color=_board_bg(db),
     )
     handle = _require_window(window)
     api.attach(handle)
-    if auto > 0:
-        handle.events.loaded += lambda: _start_auto(handle, auto)
+    if on_loaded is not None:
+        handle.events.loaded += lambda: on_loaded(handle)
     webview.start(gui=_gui_backend(), debug=debug, http_server=True, icon=str(ICON))
     return 0
+
+
+def _open_main(db: Database, *, debug: bool, auto: int) -> int:
+    api = MainApi(session=DrawSession(db), db=db)
+    on_loaded = (lambda window: _start_auto(window, auto)) if auto > 0 else None
+    return _run_window(
+        db,
+        page="index.html",
+        title="点名",
+        size=(1280, 760),
+        min_size=(900, 600),
+        api=api,
+        debug=debug,
+        on_loaded=on_loaded,
+    )
 
 
 def _open_manage(db: Database, *, debug: bool) -> int:
-    api = ManageApi(db=db)
-    window = webview.create_window(
-        "名单管理",
-        url=_page_url(db, "manage.html"),
-        js_api=api,
-        width=1100,
-        height=760,
+    return _run_window(
+        db,
+        page="manage.html",
+        title="名单管理",
+        size=(1100, 760),
         min_size=(860, 560),
-        background_color=_board_bg(db),
+        api=ManageApi(db=db),
+        debug=debug,
     )
-    api.attach(_require_window(window))
-    webview.start(gui=_gui_backend(), debug=debug, http_server=True, icon=str(ICON))
-    return 0
 
 
 def manager_command(db_path: Path) -> list[str]:
