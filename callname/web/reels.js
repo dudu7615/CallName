@@ -54,6 +54,47 @@ function measureTextRatio(names, fontFamily) {
   }
 }
 
+/**
+ * 给定行列算单台尺寸。窗口小就让 item 小，不减少台数；名字放得进格宽是
+ * 硬约束（否则会被 .clip 裁掉），高度不够时宁可让高亮带比 item 矮——
+ * reel.js 的 _restY 全部实测，不会因此错位。
+ *
+ * `biggest` 搜索与 `_fitItem` 原先各写一遍这个公式，合并后只有一处；
+ * 至少 1px，否则极端窄窗口下整台滚轮会隐形。
+ * @returns {number}
+ */
+function calcItem(cols, rows, width, height, ratio) {
+  const cellW = (width - LANE_GAP * (cols - 1)) / cols;
+  const cellH = (height - LANE_GAP * (rows - 1)) / rows;
+  if (cellW <= 0 || cellH <= 0) return ITEM_FLOOR;
+  return Math.max(
+    1,
+    Math.floor(Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD))),
+  );
+}
+
+/**
+ * 台数上限：9 台与名单人数取小，至少 1 台。空名单按上限摆，去掉最后几个
+ * 名字时布局不能跟着一跳一跳地缩。
+ * @param {number} rosterSize
+ * @returns {number}
+ */
+function calcCapacity(rosterSize) {
+  return Math.min(MAX_SLOTS, Math.max(1, rosterSize || MAX_SLOTS));
+}
+
+/**
+ * 把假名池按台号错开：第 i 台从第 `index % pool.length` 个名字起读。
+ * 多台并排时内容错开，看起来才不是卡住了同一帧。
+ * @param {string[]} pool
+ * @param {number} index
+ * @returns {string[]}
+ */
+function rotate(pool, index) {
+  const start = index % pool.length;
+  return pool.slice(start).concat(pool.slice(0, start));
+}
+
 export class ReelBoard {
   /**
    * @param {HTMLElement} container  #reels
@@ -133,15 +174,14 @@ export class ReelBoard {
           const cellW = (width - LANE_GAP * (cols - 1)) / cols;
           const cellH = (height - LANE_GAP * (rows - 1)) / rows;
           if (cellW <= 0 || cellH <= 0) continue;
-          const item = Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD));
+          const item = calcItem(cols, rows, width, height, ratio);
           const slots = cols * rows;
           if (
             !best
             || slots > best.slots
             || (slots === best.slots && item > best.item)
           ) {
-            // 至少 1px：Math.floor 在极端窄窗口下可能得到 0，那会让整台滚轮隐形
-            best = { cols, rows, item: Math.max(1, Math.floor(item)), slots };
+            best = { cols, rows, item, slots };
           }
         }
       }
@@ -164,8 +204,7 @@ export class ReelBoard {
     // 台数上限：自动模式 = 9 台（不论窗口大小，等比缩小）；
     // 固定模式 = 用户设定。两者都不超过启用人数，至少 1 台。
     // 空名单按上限摆：去掉最后几个名字时布局不能跟着一跳一跳地缩。
-    const rosterCap = this.names.length || MAX_SLOTS;
-    this.capacity = Math.min(MAX_SLOTS, Math.max(1, rosterCap));
+    this.capacity = calcCapacity(this.names.length);
     const wanted = this.userSlots || MAX_SLOTS;
     const lanes = Math.min(this.capacity, wanted);
     // 实际网格要装下 lanes：最多 3 列，行数按需补。
@@ -175,7 +214,9 @@ export class ReelBoard {
     const rows = Math.ceil(lanes / cols);
     // 台数变多后行列变大，best 是按「最多台」算的，所以尺寸仍适用；
     // 但 lanes 比 best.slots 少时（用户固定台数），item 已按该行列单独算过。
-    const item = this._fitItem(best, cols, rows, width, height, ratio);
+    const item = best.cols === cols && best.rows === rows
+      ? best.item
+      : calcItem(cols, rows, width, height, ratio);
     const same = !force
       && cols === this.layout.cols
       && rows === this.layout.rows
@@ -186,23 +227,6 @@ export class ReelBoard {
 
     this._rebuild(lanes);
     return true;
-  }
-
-  /**
-   * @private 给定行列算单台尺寸；窗口小就让 item 小，不减少台数。
-   * 名字放得进格宽是硬约束（否则会被 .clip 裁掉），高度不够时宁可让
-   * 高亮带比 item 矮——reel.js 的 _restY 全部实测，不会因此错位。
-   */
-  _fitItem(best, cols, rows, width, height, ratio) {
-    // 行列与 best 一致时直接用算好的值，省一次测量
-    if (best.cols === cols && best.rows === rows) return best.item;
-    const cellW = (width - LANE_GAP * (cols - 1)) / cols;
-    const cellH = (height - LANE_GAP * (rows - 1)) / rows;
-    if (cellW <= 0 || cellH <= 0) return Math.max(ITEM_FLOOR, best.item);
-    return Math.max(
-      1,
-      Math.floor(Math.min(cellH / ITEM_RATIO, cellW / (ratio * TEXT_SIZE * TEXT_PAD))),
-    );
   }
 
   /** 按布局重建台位；旧实例一律 dispose，避免残留 rAF / 探针。 */
@@ -218,9 +242,6 @@ export class ReelBoard {
       '--reel-height',
       `${Math.round(item * ITEM_RATIO)}px`,
     );
-
-    // 行数已按实际台位收紧，这里直接用布局里的 rows（2 台时不会被摊到 2 行）
-    this.container.style.setProperty('--rows', String(rows));
 
     for (let index = 0; index < lanes; index += 1) {
       const fragment = /** @type {DocumentFragment} */ (this.template.content.cloneNode(true));
@@ -275,9 +296,8 @@ export class ReelBoard {
     }
     this.reels.forEach((reel, index) => {
       const name = pool[index % pool.length];
-      const shifted = pool.slice(index % pool.length).concat(pool.slice(0, index % pool.length));
       this._markEmpty(index, false);
-      reel.kick(shifted, { id: 0, name, weight: 1 });
+      reel.kick(rotate(pool, index), { id: 0, name, weight: 1 });
     });
   }
 
@@ -294,9 +314,7 @@ export class ReelBoard {
         reel.clear();
         return;
       }
-      const shifted = pool.length
-        ? pool.slice(index % pool.length).concat(pool.slice(0, index % pool.length))
-        : [name];
+      const shifted = pool.length ? rotate(pool, index) : [name];
       reel.kick(shifted, { id: 0, name, weight: 1 });
     });
   }
@@ -392,7 +410,7 @@ export class ReelBoard {
 
   /** 当前台数上限；relayout 会更新，未布局时按名单人数估算。 */
   syncCapacity() {
-    this.capacity = Math.min(MAX_SLOTS, Math.max(1, this.names.length || MAX_SLOTS));
+    this.capacity = calcCapacity(this.names.length);
     return this.capacity;
   }
 
