@@ -85,22 +85,8 @@ class DrawSession:
                 logger.warning("draw rejected: empty roster")
                 return fail("EMPTY_ROSTER", "名单为空，请先在名单管理里添加名字")
 
-            # 用全量名单（含停用）收敛已抽集合：停用后又启用的人仍算已抽，
-            # 只有真正被删掉的行、或 id 被新行复用的，才会从集合里清出去。
-            self._sync(_id_names(self._db.list_people()))
-            remaining = [person for person in people if person.id not in self._drawn]
-            auto_reset = False
-            if not remaining:
-                # 本轮抽完：自动进入下一轮，HUD 会提示
-                self._drawn.clear()
-                cycle = self._db.bump_cycle()
-                remaining = list(people)
-                auto_reset = True
-                logger.info("cycle advanced to {}", cycle)
-            else:
-                cycle = self._db.get_cycle()
-
-            picks = self._pick_many(remaining, count)
+            candidates, cycle, auto_reset = self._prepare_round(people)
+            picks = self._pick_many(candidates, count)
 
             # 先落库再播动画：动画播到一半被杀掉，这次抽签也算数。
             # 整批一个事务：失败就一个都不记，不会留下「记了次数但没展示」的人。
@@ -114,16 +100,7 @@ class DrawSession:
                     if self._on_drawn is not None:
                         self._on_drawn(pick.id)
 
-            banned = {pick.name for pick in picks}
-            slots = [
-                DrawSlot(
-                    id=pick.id or 0,
-                    name=pick.name,
-                    weight=pick.weight,
-                    decoys=self._decoys(people, pick.name, banned),
-                )
-                for pick in picks
-            ]
+            slots = self._build_slots(people, picks)
             remaining_count = len(people) - self._drawn_active(people)
             logger.info(
                 "draw names={} cycle={} remaining={} auto_reset={}",
@@ -142,6 +119,40 @@ class DrawSession:
                     roster_version=self._db.get_roster_version(),
                 )
             )
+
+    def _prepare_round(self, people: list[Person]) -> tuple[list[Person], int, bool]:
+        """同步已抽集合并确定本轮可用候选；抽完则自动进入下一轮。
+
+        `people` 是启用名单（调用方已确认非空）。返回
+        `(候选, 轮次, 是否自动进轮)`。
+        """
+        # 用全量名单（含停用）收敛已抽集合：停用后又启用的人仍算已抽，
+        # 只有真正被删掉的行、或 id 被新行复用的，才会从集合里清出去。
+        self._sync(_id_names(self._db.list_people()))
+        remaining = [person for person in people if person.id not in self._drawn]
+        if remaining:
+            return remaining, self._db.get_cycle(), False
+        # 本轮抽完：自动进入下一轮，HUD 会提示
+        self._drawn.clear()
+        cycle = self._db.bump_cycle()
+        logger.info("cycle advanced to {}", cycle)
+        return list(people), cycle, True
+
+    def _build_slots(self, people: list[Person], picks: list[Person]) -> list[DrawSlot]:
+        """给每个中奖者配一台滚轮的结果与假名池。
+
+        假名池排除本批所有中奖者：否则另一台转动中会提前闪出本批结果。
+        """
+        banned = {pick.name for pick in picks}
+        return [
+            DrawSlot(
+                id=pick.id or 0,
+                name=pick.name,
+                weight=pick.weight,
+                decoys=self._decoys(people, pick.name, banned),
+            )
+            for pick in picks
+        ]
 
     def reset(self) -> StatusResult:
         """只重置本轮名单；累计抽中次数与轮次都保留。"""

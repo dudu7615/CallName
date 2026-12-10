@@ -459,17 +459,7 @@ class Database:
         """导入名单；merge 追加，replace 先清空。"""
         if mode not in (ImportMode.MERGE, ImportMode.REPLACE):
             raise DbError("BAD_MODE", "导入模式只能是 merge 或 replace")
-        fallback = _valid_weight(weight_default)
-        cleaned: list[tuple[str, int]] = []
-        for index, raw in enumerate(names):
-            name = raw.strip()
-            if not name:
-                continue
-            raw_weight = weights[index] if index < len(weights) else fallback
-            weight = (
-                raw_weight if WEIGHT_MIN <= raw_weight <= WEIGHT_MAX else fallback
-            )
-            cleaned.append((name, weight))
+        cleaned = _clean_import_rows(names, weights, _valid_weight(weight_default))
 
         with self.transaction() as session:
             if mode is ImportMode.REPLACE:
@@ -495,13 +485,26 @@ class Database:
                     session.add(person)
                     updated += 1
                     continue
-                session.add(
-                    Person(name=name, weight=weight, sort_order=sort_order)
-                )
+                session.add(Person(name=name, weight=weight, sort_order=sort_order))
                 sort_order += 1
                 added += 1
             self._bump_roster_version(session)
             return ImportResult(added=added, updated=updated, skipped=skipped)
+
+
+def _clean_import_rows(
+    names: list[str], weights: list[int], fallback: int
+) -> list[tuple[str, int]]:
+    """去掉空名，把越界或缺失的权重换成 `fallback`；保持文件顺序。"""
+    cleaned: list[tuple[str, int]] = []
+    for index, raw in enumerate(names):
+        name = raw.strip()
+        if not name:
+            continue
+        raw_weight = weights[index] if index < len(weights) else fallback
+        weight = raw_weight if WEIGHT_MIN <= raw_weight <= WEIGHT_MAX else fallback
+        cleaned.append((name, weight))
+    return cleaned
 
 
 __all__ = ["Database", "DbError", "MIGRATIONS"]
