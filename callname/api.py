@@ -16,6 +16,11 @@ from pydantic import ValidationError
 from callname import auth
 from callname.db import Database, DbError
 from callname.draw import DrawSession
+from callname.import_service import (
+    commit_import as commit_import_service,
+    preview_import as preview_import_service,
+)
+from callname.importers import RosterError
 from callname.schemas import (
     ApiResponse,
     AuthState,
@@ -168,6 +173,7 @@ class MainApi:
             proc = self._manager
             if proc is not None and proc.poll() is None:
                 return _dump(ok(LaunchResult(launched=True, already_running=True)))
+            # app 会反向 import api，只能在调用时再取，避免模块级循环依赖。
             from callname.app import spawn_manager
 
             self._manager = spawn_manager(self._db.path)
@@ -329,10 +335,8 @@ class ManageApi:
         return self._call("pick_import_file", action)
 
     def preview_import(self, path: str) -> dict[str, object]:
-        from callname.import_service import preview_import
-
         return self._call(
-            "preview_import", lambda: preview_import(self._db, Path(path))
+            "preview_import", lambda: preview_import_service(self._db, Path(path))
         )
 
     def commit_import(
@@ -343,14 +347,16 @@ class ManageApi:
         dedupe: bool = True,
     ) -> dict[str, object]:
         """mode 从 JS 过来是字符串，这里显式校验成枚举。"""
-        from callname.import_service import commit_import
-
         return self._call(
             "commit_import",
-            lambda: commit_import(
-                self._db, Path(path), _parse_enum(
+            lambda: commit_import_service(
+                self._db,
+                Path(path),
+                _parse_enum(
                     ImportMode, mode, "BAD_MODE", "导入模式只能是 merge 或 replace"
-                ), weight, dedupe
+                ),
+                weight,
+                dedupe,
             ),
         )
 
@@ -358,8 +364,6 @@ class ManageApi:
     def _call[T](
         self, name: str, action: Callable[[], T], *, guard: bool = True
     ) -> dict[str, object]:
-        from callname.importers import RosterError
-
         if guard and not self._unlocked:
             logger.warning("{} rejected: locked", name)
             return _dump(fail("LOCKED", "请先解锁名单管理"))

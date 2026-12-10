@@ -52,7 +52,9 @@ class DrawLog(SQLModel, table=True):
 
 
 class Meta(SQLModel, table=True):
-    """键值元数据：roster_version / cycle。"""
+    """键值元数据。键名常量见 db.py：roster_version / cycle /
+    admin_password / draw_mode / sound_enabled / draw_slots / theme。
+    """
 
     __tablename__ = "meta"
 

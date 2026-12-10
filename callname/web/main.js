@@ -34,6 +34,7 @@ const state = {
   status: null,
   busy: false,
   rosterVersion: -1,
+  /** 是否停在待机画面。只供 --auto 自测读取，界面状态由 board 自己维护 */
   idle: true,
   manual: false,
   spinning: false,

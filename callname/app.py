@@ -115,8 +115,20 @@ def _wait_idle(window: webview.Window, *, timeout: float) -> bool:
         state = _read_state(window)
         if state is None or not state.running:
             return True
-        time.sleep(0.1)
+        time.sleep(AUTO_POLL_STEP)
     return False
+
+
+# --auto 自测的时间参数。页面加载、抽签返回、逐台停、收尾刷新各留一段余量；
+# 写成名字，改等待策略时不用在一堆循环里找魔数。
+AUTO_BOOT_WAIT = 1.5       # 页面加载后等前端 pywebviewready
+AUTO_SPIN_WAIT = 0.7       # 点开始后等手动停模式真的转起来
+AUTO_POLL_STEP = 0.1       # 轮询 __state() 的间隔
+AUTO_STARTING_POLLS = 40   # 等 draw() 返回：最多 4s
+AUTO_STOP_POLLS = 12       # 逐台点停：最多 12 次 × 0.12s
+AUTO_STOP_STEP = 0.12
+AUTO_IDLE_TIMEOUT = 12.0   # 自动模式 9 台约 5s，留足余量
+AUTO_SETTLE_WAIT = 0.4     # 等收尾的状态刷新与 HUD 落定
 
 
 def _start_auto(window: webview.Window, count: int) -> None:
@@ -128,33 +140,33 @@ def _start_auto(window: webview.Window, count: int) -> None:
     """
 
     def run() -> None:
-        time.sleep(1.5)
+        time.sleep(AUTO_BOOT_WAIT)
         done = 0
         for index in range(count):
             logger.info("auto draw {}/{}", index + 1, count)
             window.evaluate_js("window.clickStart && window.clickStart()")
-            time.sleep(0.7)   # 让手动停模式真的转起来再停
+            time.sleep(AUTO_SPIN_WAIT)
             # 手动模式：等 spinning 真的起来再点停。只判断 spinning 不够——
             # draw() 还没返回时它是 false 而 starting 是 true，提前退出会让
             # 滚轮转起来后没人管，一直转到超时。
-            for _ in range(40):
+            for _ in range(AUTO_STARTING_POLLS):
                 state = _read_state(window)
                 if state is None or not state.starting:
                     break
-                time.sleep(0.1)
-            for _ in range(12):
+                time.sleep(AUTO_POLL_STEP)
+            for _ in range(AUTO_STOP_POLLS):
                 state = _read_state(window)
                 if state is None or not state.spinning:
                     break
                 window.evaluate_js("window.clickStop && window.clickStop()")
-                time.sleep(0.12)
+                time.sleep(AUTO_STOP_STEP)
             # 自动模式 2.0s 起自停、每台再错开 240~480ms；9 台约 5s，留足余量
-            if _wait_idle(window, timeout=12.0):
+            if _wait_idle(window, timeout=AUTO_IDLE_TIMEOUT):
                 done += 1
             else:
                 logger.error("auto draw {}/{} timed out; stopping loop", index + 1, count)
                 break
-            time.sleep(0.4)   # 等收尾的状态刷新与 HUD 落定
+            time.sleep(AUTO_SETTLE_WAIT)
         state = _read_state(window)
         logger.info("auto done {}/{} final={}", done, count, state)
 
